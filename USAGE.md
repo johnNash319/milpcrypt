@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
 **Last updated:** 2026-12-02
-**Version:** 0.9.1
+**Version:** 0.9.2
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -581,10 +581,10 @@ The **3D editor** tab takes a single editable input:
   round automatically. All intermediate values are read-only.
 - R1 is at the **top**; later rounds go downward and the final **Ciphertext**
   row is at the bottom.
-- S-boxes are rendered as **large 3D cubes with equal edge lengths**. Active
-  cubes and the wires leaving them are **red**; every 4-bit S-box has four
-  bit wires starting at distinct positions on the cube's lower face and
-  fanning out according to the permutation.
+- S-boxes are rendered as **large, opaque, matte 3D cubes with equal edge
+  lengths**. Active cubes and the wires leaving them are **red**; every
+  4-bit S-box has four bit wires starting at distinct positions on the
+  cube's lower face and fanning out according to the permutation.
 - Inactive permutation wires are **thin grey** and shown by default; the
   active path is thick red. You can toggle the full wiring off for a cleaner
   view.
@@ -1586,6 +1586,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.9.2 | Made S-box cubes fully opaque and matte (no transparency or specular reflection) so lower red cubes do not tint upper cubes |
 | 2026-12-02 | 0.9.1 | Fixed cube aspect ratio (equal edges), made all inactive permutation wires thin grey by default, and clarified the four bit wires per 4-bit S-box |
 | 2026-12-02 | 0.9.0 | Rebuilt the 3D editor around a single input difference with automatic S-box-output propagation, large cube S-boxes, white background, R1-at-top layout, and red bit wires originating from cube faces; test suite now 76 tests |
 | 2026-12-02 | 0.8.0 | Replaced the 3D viewer with an editable row-per-round characteristic editor: edit S-box output differences, see active boxes and red permutation paths, and compute the ciphertext row automatically; test suite still 74 tests |

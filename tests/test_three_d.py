@@ -63,6 +63,11 @@ def test_3d_wiring_figure():
     assert "active difference wires" in names
     assert "active S-box" in names
     assert "ciphertext bits" in names
+    cube = next(trace for trace in figure.data if trace.name == "active S-box")
+    assert cube.opacity == 1.0
+    assert cube.lighting.specular == 0.0
+    assert cube.lighting.fresnel == 0.0
+    assert cube.flatshading is True
 
     active_only = build_characteristic_figure(
         solution,
