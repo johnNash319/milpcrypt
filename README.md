@@ -21,8 +21,8 @@ The end goal is a reproducible implementation of the thesis pipeline:
 **Current milestone:** differential extraction, exact integer convex-hull
 facets, a Sasaki-style MILP set-cover reduction of the S-box cuts, a generic
 bit-permutation SPN model with LP export, active-S-box minimization, and
-characteristic recovery, plus a local graphical UI with an interactive 3D
-characteristic view. A PRESENT preset is included.
+characteristic recovery, plus a local graphical UI with an editable 3D
+differential-characteristic editor. A PRESENT preset is included.
 
 ## Quick start
 
@@ -83,16 +83,19 @@ The local Streamlit app opens in your browser and provides tabs for:
 - **Differentials** — browse possible/impossible paths and export CSV/JSON
 - **Convex hull** — upload the previous TXT/CSV and compute facets
 - **Active S-boxes** — build the SPN LP model or solve it and inspect the characteristic
-- **3D view** — interactive 3D characteristic: rounds as layers, active S-boxes, and permutation paths
+- **3D editor** — editable per-round difference table and a 3D wiring diagram with active S-boxes and red permutation paths
 - **Thesis checks** — run the automated count/DDT comparison
 - **Tests** — run `pytest` and see the output
 - **Help** — a short in-app guide
 
-The 3D tab has connection modes for individual active bit paths, aggregated
-S-box links, or all structural links. You can rotate/zoom the model, hover
-nodes for Δin/Δout, limit the rounds shown, and download the interactive
-HTML. If no characteristic has been solved yet, it can run the PRESENT-10
-demo directly.
+The 3D editor lays each round out as a row of S-boxes, like the classic
+differential-characteristic diagrams. Edit the hex S-box output differences
+in the table; nonzero S-boxes turn red and their outgoing permutation wires
+turn red. All structural wires can be shown faintly in the background. The
+ciphertext difference and wiring are updated automatically, the model can be
+rotated/zoomed with the mouse, and the view can be downloaded as an
+interactive HTML file. A solved characteristic seeds the table; otherwise a
+blank PRESENT structure is provided.
 
 The UI is bound to `127.0.0.1` and is only for your local machine. The first
 launch via `start_ui.bat` installs missing UI dependencies automatically.
@@ -303,7 +306,8 @@ milpcrypt/
 │   ├── report.py     # terminal tables, CSV/JSON/text export
 │   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
 │   ├── spn.py        # SPN MILP model, LP export, active-S-box solve
-│   ├── three_d.py    # interactive Plotly 3D characteristic
+│   ├── three_d.py    # row-layer Plotly 3D wiring diagram
+│   ├── ui_3d_editor.py  # editable difference table + 3D editor
 │   ├── ui_app.py     # Streamlit graphical interface
 │   ├── thesis.py     # printed tables + automated consistency checks
 │   └── cli.py        # python -m milpcrypt
@@ -328,7 +332,7 @@ milpcrypt/
 - [x] Generic bit-permutation SPN MILP model, LP export, characteristic recovery
 - [x] PRESENT active-S-box bounds (5-round = 10, 10-round = 20, proven)
 - [x] Local graphical UI with one-click launcher
-- [x] Interactive 3D differential characteristic view
+- [x] Editable 3D differential-characteristic editor with red propagation paths
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the **correct** DDTs, and verify every remaining impossible path is cut

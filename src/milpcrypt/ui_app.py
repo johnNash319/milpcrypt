@@ -818,8 +818,8 @@ def render_active_tab(sidebar_sbox) -> None:
         )
     st.code(solution.format_text())
     st.caption(
-        "Open the **3D view** tab to inspect this characteristic as an "
-        "interactive 3D model."
+        "Open the **3D editor** tab to edit the round differences and inspect "
+        "the characteristic as an interactive 3D model."
     )
     solution_json = json.dumps(
         solution.to_dict(), indent=2
@@ -837,153 +837,9 @@ def render_active_tab(sidebar_sbox) -> None:
 # 3D characteristic
 # ---------------------------------------------------------------------------
 def render_three_d_tab() -> None:
-    st.subheader("3D differential characteristic")
-    st.caption(
-        "Rounds are horizontal layers, S-boxes are nodes, and the lines show "
-        "the permutation/differential propagation. Drag to rotate and scroll "
-        "to zoom. Hover over an S-box to see its Δin and Δout."
-    )
+    from milpcrypt.ui_3d_editor import render_3d_editor_tab
 
-    solution = st.session_state.get("spn_solution")
-    if solution is None:
-        st.info(
-            "Solve a model in the **Active S-boxes** tab first, or run the "
-            "PRESENT-10 demo below."
-        )
-        if st.button(
-            "Solve PRESENT-10 demo (20 active S-boxes)",
-            key="three_d_demo",
-        ):
-            try:
-                from milpcrypt.spn import SPN, SPNModel
-
-                with st.spinner(
-                    "Building and solving PRESENT-10 (window 5)..."
-                ):
-                    probe = SPNModel(SPN.present(10), window_size=5)
-                    solution = probe.solve(time_limit=60)
-            except Exception as exc:
-                st.error(str(exc))
-            else:
-                st.session_state["spn_solution"] = solution
-                st.session_state["spn_model"] = probe
-        solution = st.session_state.get("spn_solution")
-        if solution is None:
-            return
-
-    try:
-        import plotly.graph_objects as go  # noqa: F401
-        from milpcrypt.three_d import build_characteristic_figure
-    except ImportError as exc:
-        st.error(
-            f"3D plotting requires plotly: {exc}. "
-            'Install with `python -m pip install -e ".[ui]"`.'
-        )
-        return
-
-    if not getattr(solution, "permutation", None):
-        st.error(
-            "This solution has no permutation data. Re-solve it with the "
-            "current version and try again."
-        )
-        return
-
-    columns = st.columns(4)
-    columns[0].metric("Active S-boxes", solution.num_active_sboxes)
-    columns[1].metric("Rounds", solution.rounds)
-    columns[2].metric("Status", solution.status)
-    columns[3].metric(
-        "Gap",
-        "0.00%" if solution.mip_gap is None else f"{100*solution.mip_gap:.2f}%",
-    )
-    if not solution.is_optimal:
-        st.warning(
-            "This characteristic is the best found before the time limit; "
-            "it is not proven optimal."
-        )
-
-    columns = st.columns(3)
-    mode_label = columns[0].radio(
-        "Connections",
-        ("Active bit paths", "Active S-box links", "All structural links"),
-        horizontal=False,
-        key="three_d_edges",
-    )
-    mode = {
-        "Active bit paths": "bits",
-        "Active S-box links": "sboxes",
-        "All structural links": "all",
-    }[mode_label]
-    max_round = columns[1].slider(
-        "Rounds shown",
-        min_value=1,
-        max_value=solution.rounds,
-        value=solution.rounds,
-        key=f"three_d_max_round_{solution.rounds}",
-    )
-    show_inactive = columns[2].checkbox(
-        "Show passive S-boxes", value=True, key="three_d_inactive"
-    )
-    show_labels = columns[2].checkbox(
-        "Show active S-box labels", value=True, key="three_d_labels"
-    )
-
-    try:
-        figure = build_characteristic_figure(
-            solution,
-            connection_mode=mode,
-            max_round=int(max_round),
-            show_inactive=show_inactive,
-            show_labels=show_labels,
-        )
-    except Exception as exc:
-        st.error(str(exc))
-        return
-
-    st.plotly_chart(figure, use_container_width=True, key="three_d_chart")
-    html = figure.to_html(
-        include_plotlyjs="cdn", full_html=True
-    ).encode("utf-8")
-    _download(
-        "Download interactive 3D HTML",
-        html,
-        "spn_characteristic_3d.html",
-        "text/html",
-        "three_d_html",
-    )
-
-    st.subheader("Active S-boxes by round")
-    width = max(1, (solution.bits + 3) // 4)
-    rows = []
-    for item in solution.round_data[: int(max_round)]:
-        paths = []
-        for index in item.active_sboxes:
-            delta_in, delta_out = item.sbox_paths[index]
-            paths.append(
-                f"S{index}: 0x{delta_in:0{width}X}→0x{delta_out:0{width}X}"
-            )
-        rows.append(
-            {
-                "round": item.round,
-                "active": item.active_count,
-                "S-boxes": ", ".join(str(index) for index in item.active_sboxes),
-                "paths": "; ".join(paths),
-            }
-        )
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-
-    with st.expander("How to read the 3D view"):
-        st.markdown(
-            """
-            - Each horizontal layer is one round.
-            - Grey nodes are passive S-boxes; orange nodes are active.
-            - Gold lines are active propagation into an active next-round
-              S-box; orange lines enter a passive S-box.
-            - Hover over a node to see its round, index, Δin, and Δout.
-            - Use the connection selector to switch between individual active
-              bit paths, aggregated S-box links, and all structural links.
-            """
-        )
+    render_3d_editor_tab()
 
 
 # ---------------------------------------------------------------------------
@@ -1093,10 +949,10 @@ def render_help_tab() -> None:
         model to download its Gurobi LP file, or solve to get the
         characteristic.
 
-        **4. 3D view.** After solving, inspect the characteristic as an
-        interactive 3D model: rounds are layers, active S-boxes are
-        highlighted, and permutation paths are drawn. If no solution exists,
-        the tab can solve the PRESENT-10 demo.
+        **4. 3D editor.** Edit per-round S-box output differences as hex
+        nibbles and immediately see active S-boxes and red permutation wires
+        in an interactive 3D wiring diagram. It can seed the table from a
+        solved characteristic or start from a blank PRESENT structure.
 
         **5. Thesis checks.** Run the automated count/DDT comparison.
 
@@ -1135,7 +991,7 @@ def main() -> None:
             "Differentials",
             "Convex hull",
             "Active S-boxes",
-            "3D view",
+            "3D editor",
             "Thesis checks",
             "Tests",
             "Help",

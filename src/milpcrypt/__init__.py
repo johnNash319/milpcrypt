@@ -19,7 +19,7 @@ from .sbox import (
     SBoxSummary,
 )
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 __all__ = [
     "Differential",

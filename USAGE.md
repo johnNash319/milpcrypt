@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
 **Last updated:** 2026-12-02
-**Version:** 0.7.0
+**Version:** 0.8.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -565,20 +565,27 @@ Tabs:
 - **Differentials** — browse/filter paths and export CSV/JSON
 - **Convex hull** — upload a differential TXT/CSV and compute facets
 - **Active S-boxes** — build/download the LP model, solve, inspect the characteristic
-- **3D view** — interactive 3D characteristic with rounds as layers, active S-boxes, and permutation paths
+- **3D editor** — editable per-round difference table and an interactive 3D wiring diagram
 - **Thesis checks** — run the count/DDT consistency checks
 - **Tests** — run `pytest` inside the app
 - **Help** — in-app guide
 
-The **3D view** tab has three connection modes:
+The **3D editor** tab works like a classic SPN differential diagram:
 
-- **Active bit paths** — lines for individual active output bits
-- **Active S-box links** — aggregated active S-box-to-S-box links
-- **All structural links** — every permutation connection, faintly
+- Each row is one round's **S-box output difference**, entered as one hex
+  nibble per S-box (`0`–`F`).
+- Nonzero S-boxes are red; active output bits produce **red permutation
+  wires** to the next round.
+- All structural wires can be shown faintly in the background.
+- The final permutation produces a **Ciphertext** row automatically.
+- Editing any cell immediately re-colors the view.
+- You can seed the table from the current solved characteristic, clear it,
+  or start from a blank PRESENT structure.
+- Rotate with the mouse, scroll to zoom, hover nodes for details, and
+  download the interactive 3D HTML or the edited differences as JSON.
 
-Drag to rotate, scroll to zoom, hover a node for its Δin/Δout, limit the
-number of rounds shown, and download the interactive HTML. If no model has
-been solved yet, the tab offers a one-click PRESENT-10 demo.
+If no solved characteristic is loaded, the tab offers a one-click
+PRESENT-10 demo, but you can also enter differences manually.
 
 Every long action has a spinner; results are downloadable. The launcher
 `start_ui.bat` installs the UI dependencies on first use if Streamlit is
@@ -758,9 +765,11 @@ python -m milpcrypt ui
 
 Or double-click `start_ui.bat`. Use the sidebar to choose a preset/custom
 S-box, then work through the tabs. All generated reports, hull facets, LP
-models, solution JSON files, and the interactive 3D HTML have download
-buttons, so no terminal redirection is needed. The UI is local to
-`127.0.0.1`.
+models, solution JSON files, edited-difference JSON, and the interactive 3D
+HTML have download buttons, so no terminal redirection is needed. In the 3D
+editor, edit the hex S-box output differences directly in the table; the
+active S-boxes and red permutation paths update automatically. The UI is
+local to `127.0.0.1`.
 
 ---
 
@@ -1299,7 +1308,7 @@ All hull coefficients are exact integers, normalized by their common gcd.
 The actual `round_data` contains all 16 S-box path pairs for every round;
 only a shortened example is shown here. `sbox_paths[j] = [Δin, Δout]` for
 S-box `j`. The solution also includes the destination `permutation`, which
-the 3D view uses to draw the inter-round links.
+the 3D editor uses to draw the inter-round links.
 
 If the time limit is reached, `status` is `TIME_LIMIT`, `is_optimal` is
 false, and `mip_gap` / `best_bound` describe the remaining proof gap.
@@ -1551,7 +1560,7 @@ a generic bit-permutation SPN MILP model with PRESENT bounds, and a local UI**.
 - [x] Active-S-box minimization and characteristic recovery
 - [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
 - [x] Local Streamlit UI with one-click launcher
-- [x] Interactive 3D differential characteristic view
+- [x] Editable 3D differential-characteristic editor with red propagation paths
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the correct DDTs and verify every remaining impossible path is cut
@@ -1567,6 +1576,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.8.0 | Replaced the 3D viewer with an editable row-per-round characteristic editor: edit S-box output differences, see active boxes and red permutation paths, and compute the ciphertext row automatically; test suite still 74 tests |
 | 2026-12-02 | 0.7.0 | Added the interactive 3D differential-characteristic view to the UI, with active bit/S-box/structural connection modes and HTML export; test suite now 74 tests |
 | 2026-12-02 | 0.6.0 | Added the local Streamlit UI (`milpcrypt ui`, `start_ui.bat`) with tabs for S-boxes, differentials, hulls, active-S-box models, thesis checks, and tests; test suite now 73 tests |
 | 2026-12-02 | 0.5.0 | Added SPN MILP model constructor, Gurobi LP export, Sasaki-style set-cover cuts, active-S-box solve/characteristics, and 5-round window decomposition proving PRESENT-10 = 20; test suite now 72 tests |

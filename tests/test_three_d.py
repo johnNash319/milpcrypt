@@ -46,24 +46,28 @@ def _toy_solution():
     )
 
 
-def test_3d_figure_modes():
+def test_3d_wiring_figure():
     solution = _toy_solution()
-    for mode in ("bits", "sboxes", "all"):
-        figure = build_characteristic_figure(
-            solution,
-            connection_mode=mode,
-            max_round=2,
-            show_inactive=True,
-            show_labels=True,
-        )
-        assert figure.layout.height == 760
-        assert len(figure.data) >= 3
-        assert "toy-spn" in figure.layout.title.text
-
-    one_round = build_characteristic_figure(
+    figure = build_characteristic_figure(
         solution,
-        connection_mode="bits",
-        max_round=1,
+        show_all_wires=True,
+        show_inactive=True,
+        show_labels=True,
     )
-    assert len(one_round.data) >= 3
-    assert one_round.layout.scene.zaxis.ticktext == ("R1",)
+    assert figure.layout.height == 850
+    assert len(figure.data) >= 5
+    assert "toy-spn" in figure.layout.title.text
+    assert figure.layout.scene.zaxis.ticktext == ("R1", "R2", "Ciphertext")
+    names = {trace.name for trace in figure.data}
+    assert "permutation wires" in names
+    assert "active difference path" in names
+
+    active_only = build_characteristic_figure(
+        solution,
+        show_all_wires=False,
+        show_inactive=False,
+        show_labels=False,
+    )
+    names = {trace.name for trace in active_only.data}
+    assert "permutation wires" not in names
+    assert "active difference path" in names
