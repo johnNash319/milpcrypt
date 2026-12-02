@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict
+from pathlib import Path
 
 from . import __version__
 from .presets import get_preset, list_presets, resolve_sbox
@@ -177,6 +178,106 @@ def build_parser() -> argparse.ArgumentParser:
         help="terminal inequalities to show; 0 means all (default: 20)",
     )
     hull.set_defaults(handler=_cmd_hull)
+
+    active = subparsers.add_parser(
+        "active-sboxes",
+        help="build/solve an SPN MILP model for minimum active S-boxes",
+    )
+    source = active.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--preset",
+        choices=("present",),
+        help="use a built-in SPN preset",
+    )
+    source.add_argument(
+        "--sbox",
+        metavar="SPEC",
+        help="S-box preset/hex/value-list for a custom SPN",
+    )
+    active.add_argument(
+        "--permutation",
+        metavar="SPEC",
+        help=(
+            "bit permutation as a file or comma/space list; "
+            "required with --sbox"
+        ),
+    )
+    active.add_argument(
+        "--permutation-convention",
+        choices=("destination", "source"),
+        default="destination",
+        help=(
+            "destination: permutation[i] is the output position of input i; "
+            "source: permutation[j] is the input bit moved to output j"
+        ),
+    )
+    active.add_argument(
+        "--rounds",
+        type=int,
+        required=True,
+        help="number of S-box layers/rounds",
+    )
+    active.add_argument(
+        "--sbox-inequalities",
+        choices=("milp", "greedy", "all"),
+        default="milp",
+        help=(
+            "S-box cut set: milp set-cover, greedy, or all cutting facets "
+            "(default: milp)"
+        ),
+    )
+    active.add_argument(
+        "--window-size",
+        type=int,
+        help=(
+            "add sliding-window lower bounds from a k-round submodel; "
+            "for PRESENT-10 use 5 to prove the bound 20"
+        ),
+    )
+    active.add_argument(
+        "--window-time-limit",
+        type=float,
+        default=600.0,
+        help="time limit for each window-bound submodel (default: 600)",
+    )
+    active.add_argument(
+        "--lp",
+        metavar="PATH",
+        help="write the Gurobi LP model to this file",
+    )
+    active.add_argument(
+        "--json",
+        metavar="PATH",
+        help="write model summary and solution as JSON",
+    )
+    active.add_argument(
+        "--time-limit",
+        type=float,
+        default=600.0,
+        help="Gurobi time limit in seconds; 0 means no limit (default: 600)",
+    )
+    active.add_argument(
+        "--mip-gap",
+        type=float,
+        default=0.0,
+        help="relative MIP gap target (default: 0)",
+    )
+    active.add_argument(
+        "--threads",
+        type=int,
+        help="optional Gurobi thread limit",
+    )
+    active.add_argument(
+        "--verbose",
+        action="store_true",
+        help="show the Gurobi log",
+    )
+    active.add_argument(
+        "--build-only",
+        action="store_true",
+        help="build/write the model but do not solve it",
+    )
+    active.set_defaults(handler=_cmd_active_sboxes)
 
     thesis = subparsers.add_parser(
         "thesis-check",
@@ -380,6 +481,92 @@ def _cmd_hull(args: argparse.Namespace) -> int:
     print("")
     limit = None if args.limit == 0 else args.limit
     print(format_hull_inequalities(result, limit=limit))
+    return 0
+
+
+def _cmd_active_sboxes(args: argparse.Namespace) -> int:
+    if args.rounds < 1:
+        raise ValueError("--rounds must be at least 1")
+    if args.sbox and not args.permutation:
+        raise ValueError("--permutation is required with --sbox")
+    if args.preset and args.permutation:
+        raise ValueError("--permutation is only used with --sbox")
+
+    try:
+        from .spn import SPN, SPNModel, parse_permutation
+    except ImportError as exc:
+        raise RuntimeError(
+            "SPN models require scipy and gurobipy; install with "
+            'python -m pip install -e ".[milp]"'
+        ) from exc
+
+    if args.preset:
+        spn = SPN.from_preset(args.preset, args.rounds)
+    else:
+        sbox = resolve_sbox(args.sbox)
+        permutation = parse_permutation(
+            args.permutation, convention=args.permutation_convention
+        )
+        spn = SPN(
+            name=f"custom-{sbox.name}",
+            sbox=sbox,
+            permutation=permutation,
+            rounds=args.rounds,
+        )
+
+    try:
+        model = SPNModel(
+            spn,
+            sbox_inequalities=args.sbox_inequalities,
+            window_size=args.window_size,
+            window_time_limit=(
+                args.window_time_limit
+                if args.window_time_limit > 0
+                else None
+            ),
+        )
+    except ImportError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+    summary = model.summary()
+    print(summary.format_text())
+
+    exports: list[str] = []
+    if args.lp:
+        exports.append(str(model.to_lp(args.lp)))
+        print(f"Wrote LP model: {exports[-1]}")
+
+    payload = {"model": asdict(summary)}
+    if args.build_only:
+        if args.json:
+            solution_path = Path(args.json).expanduser()
+            solution_path.parent.mkdir(parents=True, exist_ok=True)
+            solution_path.write_text(
+                json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+            )
+            print(f"Wrote model summary: {solution_path}")
+        return 0
+
+    solution = model.solve(
+        time_limit=args.time_limit if args.time_limit > 0 else None,
+        mip_gap=args.mip_gap,
+        output=args.verbose,
+        threads=args.threads,
+    )
+    print("")
+    print(solution.format_text())
+    if not solution.is_optimal:
+        print(
+            "Warning: time limit reached; this is the best characteristic "
+            "found, not a proof of optimality."
+        )
+
+    payload["solution"] = solution.to_dict()
+    if args.json:
+        path = Path(args.json).expanduser()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote JSON: {path}")
     return 0
 
 

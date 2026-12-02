@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
-**Last updated:** 2026-12-02  
-**Version:** 0.4.0  
+**Last updated:** 2026-12-02
+**Version:** 0.5.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -38,7 +38,7 @@ project overview, thesis context, and the PRESENT DDT validation finding, see
 - Git
 - The core extraction code uses **only the Python standard library**
 - Convex hull: `scipy` (+ NumPy)
-- MILP stages (roadmap): `gurobipy`
+- SPN MILP model: `gurobipy` + `scipy` (Gurobi license required)
 
 ### Clone and install
 
@@ -48,11 +48,12 @@ you must authenticate as the owner, `johnNash319`:
 ```powershell
 git clone https://github.com/johnNash319/milpcrypt.git
 cd milpcrypt
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,milp]"
 ```
 
-The editable install makes `milpcrypt` importable and installs `pytest`
-and the convex-hull dependencies (`numpy`, `scipy`).
+The editable install makes `milpcrypt` importable and installs `pytest`,
+the convex-hull dependencies (`numpy`, `scipy`), and `gurobipy` for the SPN
+model. Use `".[dev]"` if you only need extraction and hull work.
 The console script `milpcrypt` may not be on `PATH` on Windows, so the
 documentation uses the portable form:
 
@@ -66,10 +67,10 @@ or invoke the installed `milpcrypt.exe` directly.
 ### Optional extras
 
 ```powershell
-# Convex-hull support without the development tools
+# Extraction + convex hull without Gurobi
 python -m pip install -e ".[hull]"
 
-# For the future Gurobi-based MILP reduction stages
+# Full SPN MILP model support (Gurobi + scipy)
 python -m pip install -e ".[milp]"
 ```
 
@@ -81,7 +82,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 61 tests and should pass on a clean checkout.
+The test suite currently has 72 tests and should pass on a clean checkout.
 
 ---
 
@@ -436,6 +437,107 @@ Hull enumeration is intended for small S-boxes (the thesis's 4-bit S-boxes).
 Qhull and the exact facet reconstruction grow quickly with the dimension
 `2n` and the number of points.
 
+### 3.8 `active-sboxes`
+
+Build and solve the MILP model of a bit-permutation SPN. The model minimizes
+the number of active S-boxes over the requested rounds and returns a
+characteristic attaining the result.
+
+```powershell
+# PRESENT-10, with a 5-round decomposition that proves optimality
+python -m milpcrypt active-sboxes `
+  --preset present `
+  --rounds 10 `
+  --window-size 5 `
+  --lp results/present_r10.lp `
+  --json results/present_r10.json `
+
+# Build the LP model only (no solve)
+python -m milpcrypt active-sboxes --preset present --rounds 10 `
+  --window-size 5 --build-only --lp results/present_r10.lp
+
+# Custom SPN: destination permutation[i] = output position of input bit i
+python -m milpcrypt active-sboxes `
+  --sbox c56b90ad3ef84712 `
+  --permutation "0,16,32,48,1,17,33,49,..." `
+  --rounds 10 `
+  --window-size 5 `
+  --lp results/custom.lp
+```
+
+Options:
+
+| Option | Meaning |
+| --- | --- |
+| `--preset {present}` | Use the built-in PRESENT SPN |
+| `--sbox SPEC` | Custom S-box (preset/hex/value list/file) |
+| `--permutation SPEC` | Bit permutation as a file or comma/space list; required with `--sbox` |
+| `--permutation-convention {destination,source}` | Table orientation (default: destination) |
+| `--rounds N` | Number of S-box layers/rounds |
+| `--sbox-inequalities {milp,greedy,all}` | S-box cut set (default: `milp`) |
+| `--window-size K` | Add lower bounds from a K-round submodel at every window |
+| `--window-time-limit T` | Time limit for the window submodel (default: 600) |
+| `--lp PATH` | Write the Gurobi LP model |
+| `--json PATH` | Write model summary + solution JSON |
+| `--time-limit T` | Main solve time limit; 0 means unlimited (default: 600) |
+| `--mip-gap G` | Relative MIP gap target (default: 0) |
+| `--threads N` | Gurobi thread limit |
+| `--verbose` | Show the Gurobi log |
+| `--build-only` | Build/write the model without solving |
+
+#### PRESENT-10 result
+
+With `--window-size 5`, the model proves:
+
+```text
+Minimum/best active S-boxes: 20
+Status: OPTIMAL (gap 0.00%), best bound 20
+Active S-boxes per round: 2, 1, 1, 2, 4, 4, 2, 1, 1, 2
+```
+
+The 5-round submodel has minimum 10. Every 5-round window therefore has at
+least 10 active S-boxes; the two disjoint windows in 10 rounds give the
+lower bound 20. The main MILP then finds a 20-box characteristic and closes
+the proof quickly.
+
+Without `--window-size`, the model still finds 20 for PRESENT-10, but may
+need a much longer time to prove optimality. The solution report includes
+the status, gap, and best bound, so a time-limited result is clearly marked.
+
+#### S-box cut sets
+
+The `milp` selection reproduces the thesis's Sasaki reduction counts:
+
+| S-box | Hull facets | Cutting facets | `milp` (Sasaki) | `greedy` |
+| --- | ---: | ---: | ---: | ---: |
+| PRESENT | 327 | 311 | **21** | 24 |
+| PRINCE | 300 | 284 | **22** | 27 |
+| PRINCE inverse | 300 | 284 | **22** | 27 |
+| KLEIN | 311 | 295 | **21** | 23 |
+
+- `milp` (default): Sasaki-style set cover; every impossible S-box path is
+  still cut.
+- `greedy`: greedy set cover; counts can differ from the thesis because of
+  tie-breaking.
+- `all`: all cutting facets (311 for PRESENT).
+
+All three are exact for binary S-box differences; they trade model size
+against LP strength.
+
+#### LP and characteristic output
+
+`--lp` writes the Gurobi LP model, including state/S-box/active variables,
+the bit-permutation equalities, and the selected cutting-off inequalities.
+
+`--json` writes both the model summary and the solution. The solution
+contains per-round state differences, active S-box indices, S-box
+input/output differences, and plaintext/ciphertext differences. Without
+`--json`, the same characteristic is printed in text form.
+
+> Only PRESENT has a built-in preset at the moment. Custom SPNs with an
+> arbitrary bit permutation are supported. PRINCE and KLEIN have
+> non-bit-permutation linear layers and are future work.
+
 ---
 
 ## 4. Common workflows
@@ -576,6 +678,31 @@ result = compute_convex_hull_from_file(
 print(result.num_inequalities)          # 327
 print(result.num_cutting_inequalities)  # 311
 ```
+
+### 4.9 Build/solve the active-S-box model
+
+```powershell
+python -m milpcrypt active-sboxes --preset present --rounds 10 `
+  --window-size 5 `
+  --lp results/present_r10.lp `
+  --json results/present_r10.json
+```
+
+For a custom bit-permutation SPN:
+
+```powershell
+python -m milpcrypt active-sboxes `
+  --sbox c56b90ad3ef84712 `
+  --permutation "0,16,32,48,1,17,33,49,..." `
+  --rounds 10 `
+  --window-size 5 `
+  --lp results/custom.lp
+```
+
+`--window-size 5` adds a 5-round lower bound at every sliding window and is
+what makes the PRESENT-10 proof fast. See [section 3.8](#38-active-sboxes)
+for the full option list. The LP file can be inspected without solving with
+`--build-only`.
 
 ---
 
@@ -829,6 +956,90 @@ impossible paths are then used as the test set for cut statistics.
 
 The inequality orientation is always `a.x + b >= 0` for hull points.
 
+### 5.9 Active-S-box SPN model
+
+The model API lives in `milpcrypt.spn` and requires `gurobipy` plus `scipy`.
+
+```python
+from milpcrypt.spn import SPN, SPNModel, parse_permutation
+
+# PRESENT preset
+spn = SPN.present(rounds=10)
+model = SPNModel(spn, window_size=5)   # 5-round decomposition proof
+
+model.to_lp("results/present_r10.lp")
+solution = model.solve(time_limit=60)
+
+print(solution.format_text())
+print(solution.num_active_sboxes)       # 20
+print(solution.is_optimal)              # True
+solution.write_json("results/present_r10.json")
+```
+
+Custom SPN:
+
+```python
+from milpcrypt import SBox
+from milpcrypt.spn import SPN, SPNModel
+
+sbox = SBox("c56b90ad3ef84712", name="my-sbox")
+permutation = tuple(parse_permutation("0,16,32,48,..."))
+spn = SPN(
+    name="my-spn",
+    sbox=sbox,
+    permutation=permutation,   # destination: input i -> output permutation[i]
+    rounds=10,
+)
+model = SPNModel(spn, sbox_inequalities="milp", window_size=5)
+```
+
+If your table is source-oriented (`table[output] = input`), use:
+
+```python
+spn = SPN.from_source_permutation(
+    "my-spn", sbox, source_permutation, rounds=10
+)
+```
+
+`SPN` members:
+
+| Member | Meaning |
+| --- | --- |
+| `name` | Cipher label |
+| `sbox` | `SBox` instance |
+| `permutation` | Destination bit permutation |
+| `rounds` | Number of S-box layers |
+| `bits` / `block_bits` | S-box width / block width |
+| `num_sboxes` | S-boxes per round |
+| `permute_last_round` | Whether to apply the final bit permutation |
+
+`SPNModel` members:
+
+| Member | Meaning |
+| --- | --- |
+| `SPNModel(spn, sbox_inequalities="milp", window_size=None)` | Build the model |
+| `summary()` | Model summary (cuts, window bound, vars, constraints, build time) |
+| `to_lp(path)` | Write the Gurobi LP model |
+| `solve(time_limit=600, mip_gap=0, output=False, threads=None)` | Solve and return `SPNSolution` |
+
+`sbox_inequalities` is `milp` (Sasaki-style set cover), `greedy`, or `all`.
+`window_size=K` solves a K-round submodel and adds sliding-window lower bounds.
+
+`SPNSolution` members:
+
+| Member | Meaning |
+| --- | --- |
+| `num_active_sboxes` | Minimum/best objective |
+| `active_per_round` | Active count per round |
+| `plaintext_difference` / `ciphertext_difference` | Bit vectors |
+| `round_data` | Per-round `RoundCharacteristic` entries |
+| `status`, `is_optimal`, `mip_gap`, `best_bound`, `solve_time` | Solver status |
+| `format_text()` / `write_json(path)` | Human-readable / JSON output |
+
+Each `RoundCharacteristic` contains `state_in`, `state_out`, `next_state`,
+`active_sboxes`, all `sbox_paths` as `(Δin, Δout)` pairs, and the active
+count. See [section 6.6](#66-spn-model-and-solution-output).
+
 ---
 
 ## 6. File formats
@@ -969,6 +1180,70 @@ The hull JSON contains:
 
 All hull coefficients are exact integers, normalized by their common gcd.
 
+### 6.6 SPN model and solution output
+
+`--lp` writes a standard Gurobi LP file containing:
+
+- binary state bits `x_r_i` for each round boundary
+- binary S-box output bits `y_r_i`
+- active-S-box bits `a_r_j`
+- permutation equalities `x_{r+1}[P(i)] = y_r_i`
+- active/output linkage and zero/branch-number constraints
+- the selected exact S-box cutting-off inequalities
+- optional sliding-window lower bounds
+- the active-S-box objective
+
+`--json` writes a combined document:
+
+```json
+{
+  "model": {
+    "spn_name": "PRESENT",
+    "rounds": 10,
+    "bits": 4,
+    "block_bits": 64,
+    "num_sboxes": 16,
+    "sbox_selection": "milp",
+    "sbox_selected_facets": 21,
+    "window_size": 5,
+    "window_lower_bound": 10,
+    "window_constraints": 6,
+    "num_vars": 1504,
+    "num_constrs": 6098,
+    "build_time": 4.9
+  },
+  "solution": {
+    "num_active_sboxes": 20,
+    "active_per_round": [2, 1, 1, 2, 4, 4, 2, 1, 1, 2],
+    "plaintext_hex": "0000000099000000",
+    "ciphertext_hex": "0000004000440044",
+    "status": "OPTIMAL",
+    "is_optimal": true,
+    "mip_gap": 0.0,
+    "best_bound": 20.0,
+    "solve_time": 0.5,
+    "round_data": [
+      {
+        "round": 1,
+        "state_in_hex": "0000000099000000",
+        "state_out_hex": "0000000022000000",
+        "next_state_hex": "0000000000C00000",
+        "active_sboxes": [8, 9],
+        "active_count": 2,
+        "sbox_paths": [[9, 2]]
+      }
+    ]
+  }
+}
+```
+
+The actual `round_data` contains all 16 S-box path pairs for every round;
+only a shortened example is shown here. `sbox_paths[j] = [Δin, Δout]` for
+S-box `j`.
+
+If the time limit is reached, `status` is `TIME_LIMIT`, `is_optimal` is
+false, and `mip_gap` / `best_bound` describe the remaining proof gap.
+
 ---
 
 ## 7. Built-in presets
@@ -1085,13 +1360,33 @@ file. For exports, prefer `--csv`/`--json` over shell redirection.
 
 ### Gurobi is not available
 
-Gurobi is not needed for the current S-box extraction milestone. It will be
-used by the future MILP reduction stage. The repository root contains
-`gbTest.py`, which prints the installed Gurobi version:
+`active-sboxes` requires `gurobipy` and a valid Gurobi license. Install the
+full extra:
+
+```powershell
+python -m pip install -e ".[milp]"
+```
+
+The repository root contains `gbTest.py`, which prints the installed Gurobi
+version:
 
 ```powershell
 python gbTest.py
 ```
+
+If Gurobi is installed but the model reports a license error, check the
+license with `python gbTest.py` or run a tiny Gurobi model interactively.
+
+### The active-S-box solve reaches the time limit
+
+This is expected for a monolithic long-round model. The result still contains
+the best characteristic found; `status`, `mip_gap`, and `best_bound` show
+whether optimality was proven. Try:
+
+- `--window-size K` to add sliding-window lower bounds (for PRESENT-10 use
+  `--window-size 5`);
+- `--sbox-inequalities milp` (the default, 21 PRESENT cuts);
+- a larger `--time-limit` if you need a monolithic proof.
 
 ### Pushing to the public repository from another device
 
@@ -1110,7 +1405,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 61 tests.
+Current suite: 72 tests.
 
 ### Add a new S-box preset
 
@@ -1170,20 +1465,23 @@ git push
 
 ## 11. Roadmap
 
-Current milestone: **S-box differential extraction, bit-vector reports, and
-exact convex-hull facets**.
+Current milestone: **S-box extraction, exact hull, Sasaki-style cut reduction,
+and a generic bit-permutation SPN MILP model with PRESENT bounds**.
 
 - [x] Arbitrary S-box input, DDT, possible/impossible paths
 - [x] Differential branch number and thesis impossible-path classification
 - [x] CSV/JSON export of all differential paths
 - [x] Bit-vector text report of all possible and impossible differential paths
 - [x] Exact integer convex hull of possible paths → inequality set `Hset`
+- [x] Sasaki-style MILP set-cover reduction of S-box cuts
 - [x] Automated thesis-table and count validation
+- [x] Generic bit-permutation SPN MILP model with LP export
+- [x] Active-S-box minimization and characteristic recovery
+- [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
-- [ ] Sasaki et al. MILP reduction with Gurobi
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the correct DDTs and verify every remaining impossible path is cut
-- [ ] PRESENT / PRINCE / KLEIN round models and minimum active S-box bounds
+- [ ] PRINCE / KLEIN non-bit-permutation linear layers
 - [ ] Linear (LAT-based) counterpart
 
 When a roadmap item is implemented, move it to the completed list, document
@@ -1195,6 +1493,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.5.0 | Added SPN MILP model constructor, Gurobi LP export, Sasaki-style set-cover cuts, active-S-box solve/characteristics, and 5-round window decomposition proving PRESENT-10 = 20; test suite now 72 tests |
 | 2026-12-02 | 0.4.0 | Added exact integer convex-hull computation from differential CSV/TXT files, with text/CSV/JSON outputs and cut statistics; test suite now 61 tests |
 | 2026-11-23 | 0.3.0 | Changed the report lines to `2n`-bit vectors (input bits followed by output bits) |
 | 2026-11-23 | 0.2.0 | Added `report` CLI command and `write_differential_report` API for the Possibles/Impossibles text file; test suite now 49 tests |

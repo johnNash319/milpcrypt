@@ -18,17 +18,17 @@ The end goal is a reproducible implementation of the thesis pipeline:
    model,
 5. build full cipher models and compute minimum active S-box counts.
 
-**Current milestone:** steps 1 and 2 are implemented — arbitrary S-box
-differential extraction plus exact integer convex-hull facets of the
-possible paths — together with an automated consistency check against the
-numbers printed in the thesis.
+**Current milestone:** differential extraction, exact integer convex-hull
+facets, a Sasaki-style MILP set-cover reduction of the S-box cuts, and a
+generic bit-permutation SPN model with LP export, active-S-box minimization,
+and characteristic recovery. A PRESENT preset is included.
 
 ## Quick start
 
 ```powershell
 git clone https://github.com/johnNash319/milpcrypt.git
 cd milpcrypt
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,milp]"
 
 python -m milpcrypt presets
 python -m milpcrypt info present
@@ -36,6 +36,7 @@ python -m milpcrypt ddt present
 python -m milpcrypt differentials present --kind impossible --class other --limit 20
 python -m milpcrypt report present --output results\present_differentials.txt
 python -m milpcrypt hull results\present_differentials.txt -o results\present_hull.txt
+python -m milpcrypt active-sboxes --preset present --rounds 10 --window-size 5 --lp results\present_r10.lp
 python -m milpcrypt thesis-check
 python -m pytest
 ```
@@ -55,6 +56,7 @@ python -m pytest
 | `differentials ... --json PATH` | export all matching paths as JSON |
 | `report SPEC --output PATH` | write a bit-vector `Possibles:` / `Impossibles:` report (`--skip-zero-path` omits `(0,0)`) |
 | `hull INPUT` | compute exact integer facets of the convex hull of a differential CSV/TXT file |
+| `active-sboxes` | build/solve an SPN MILP for minimum active S-boxes; export LP and characteristic |
 | `thesis-check` | compare computed values with the thesis tables/text (`--strict` exits 1 on failure) |
 
 `SPEC` can be a preset name, a path to a text file, a hex nibble string
@@ -142,6 +144,84 @@ bounds (`x_i >= 0` and `x_i <= 1`); these cannot cut any 0/1 test point.
 Use the default report, which includes the `(0,0)` path. Omitting it with
 `--skip-zero-path` changes the hull: PRESENT then has 233 facets, not 327.
 
+## Active S-box MILP model
+
+`active-sboxes` builds a Gurobi MILP for a bit-permutation SPN (S-box layer,
+bit permutation, round count). It minimizes the total number of active
+S-boxes and returns a characteristic attaining the optimum.
+
+### PRESENT
+
+```powershell
+python -m milpcrypt active-sboxes --preset present --rounds 10 `
+  --window-size 5 `
+  --lp results\present_r10.lp `
+  --json results\present_r10.json
+```
+
+This proves the 10-round PRESENT bound:
+
+```text
+Minimum/best active S-boxes: 20
+Status: OPTIMAL (gap 0.00%), best bound 20
+Active S-boxes per round: 2, 1, 1, 2, 4, 4, 2, 1, 1, 2
+```
+
+The `--window-size 5` option solves a 5-round submodel (minimum 10 active
+S-boxes) and adds sliding-window lower bounds. Two disjoint 5-round windows
+certify at least 20 active S-boxes; the solver then finds a 20-box
+characteristic and proves optimality in seconds. Without window bounds the
+solver may find 20 but need much longer to prove it.
+
+The default S-box cut selection is `milp` (Sasaki-style set cover). The
+resulting counts match the thesis's Sasaki reduction:
+
+| S-box | Hull facets | Cutting facets | `milp` (Sasaki) | `greedy` |
+| --- | ---: | ---: | ---: | ---: |
+| PRESENT | 327 | 311 | **21** | 24 |
+| PRINCE | 300 | 284 | **22** | 27 |
+| PRINCE inverse | 300 | 284 | **22** | 27 |
+| KLEIN | 311 | 295 | **21** | 23 |
+
+`all` uses all cutting facets. The greedy counts here can differ from the
+thesis because of tie-breaking; the `milp` counts reproduce Table 2.4.
+
+### Custom SPN
+
+```powershell
+python -m milpcrypt active-sboxes `
+  --sbox c56b90ad3ef84712 `
+  --permutation "0,16,32,48,1,17,33,49,..." `
+  --rounds 10 `
+  --window-size 5 `
+  --lp results\custom.lp
+```
+
+`--permutation` uses the destination convention by default:
+`permutation[i]` is the output position of input bit `i`. Use
+`--permutation-convention source` if your table is indexed by output bit.
+
+Python API:
+
+```python
+from milpcrypt.spn import SPN, SPNModel
+
+spn = SPN.present(rounds=10)
+model = SPNModel(spn, window_size=5)
+model.to_lp("results/present_r10.lp")
+solution = model.solve(time_limit=60)
+print(solution.format_text())
+```
+
+The solution includes the minimum/best active count, per-round state
+differences, active S-box indices, S-box input/output differences, and the
+plaintext/ciphertext differences. `solution.write_json(...)` exports the full
+characteristic.
+
+> Only PRESENT has a built-in SPN preset so far. Custom SPNs with an arbitrary
+> bit permutation are supported. PRINCE and KLEIN use non-bit-permutation
+> linear layers and are future work.
+
 ## Important validation finding: PRESENT Table 3.2
 
 `python -m milpcrypt thesis-check` recomputes every count and also compares
@@ -187,6 +267,7 @@ milpcrypt/
 │   ├── presets.py    # PRESENT, PRINCE, PRINCE inverse, KLEIN S-boxes
 │   ├── report.py     # terminal tables, CSV/JSON/text export
 │   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
+│   ├── spn.py        # SPN MILP model, LP export, active-S-box solve
 │   ├── thesis.py     # printed tables + automated consistency checks
 │   └── cli.py        # python -m milpcrypt
 ├── tests/
@@ -205,12 +286,14 @@ milpcrypt/
 - [x] CSV/JSON export of all differential paths
 - [x] Bit-vector text report (`Possibles:` / `Impossibles:`) of all differential paths
 - [x] Exact integer convex hull of possible paths → inequality set `Hset`
+- [x] Sasaki-style MILP set-cover reduction of S-box cuts
 - [x] Automated thesis-table and count validation
+- [x] Generic bit-permutation SPN MILP model, LP export, characteristic recovery
+- [x] PRESENT active-S-box bounds (5-round = 10, 10-round = 20, proven)
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
-- [ ] Sasaki et al. MILP reduction (Gurobi)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the **correct** DDTs, and verify every remaining impossible path is cut
-- [ ] PRESENT / PRINCE / KLEIN round models and minimum active S-box bounds
+- [ ] PRINCE / KLEIN non-bit-permutation linear layers
 - [ ] Linear (LAT-based) counterpart
 
 ## Requirements
@@ -219,5 +302,6 @@ milpcrypt/
 * Core extraction: standard library only
 * Convex hull: `scipy` (`python -m pip install -e ".[hull]"`; included in
   the `dev` extra)
-* MILP stages (roadmap): `gurobipy` (already licensed locally; `gbTest.py`
-  checks the installation)
+* Active-S-box MILP: `gurobipy` + `scipy`
+  (`python -m pip install -e ".[milp]"`; `gbTest.py` checks the Gurobi
+  installation)
