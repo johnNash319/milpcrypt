@@ -83,19 +83,26 @@ The local Streamlit app opens in your browser and provides tabs for:
 - **Differentials** — browse possible/impossible paths and export CSV/JSON
 - **Convex hull** — upload the previous TXT/CSV and compute facets
 - **Active S-boxes** — build the SPN LP model or solve it and inspect the characteristic
-- **3D editor** — editable per-round difference table and a 3D wiring diagram with active S-boxes and red permutation paths
+- **3D editor** — input-difference-driven 3D characteristic with cube S-boxes and red propagation wires
 - **Thesis checks** — run the automated count/DDT comparison
 - **Tests** — run `pytest` and see the output
 - **Help** — a short in-app guide
 
-The 3D editor lays each round out as a row of S-boxes, like the classic
-differential-characteristic diagrams. Edit the hex S-box output differences
-in the table; nonzero S-boxes turn red and their outgoing permutation wires
-turn red. All structural wires can be shown faintly in the background. The
-ciphertext difference and wiring are updated automatically, the model can be
-rotated/zoomed with the mouse, and the view can be downloaded as an
-interactive HTML file. A solved characteristic seeds the table; otherwise a
-blank PRESENT structure is provided.
+The 3D editor takes only the **round-1 input difference** (one hex nibble per
+S-box). It then picks one possible S-box output difference per active S-box
+using the selected rule and propagates the difference through every round.
+Intermediate differences are computed and read-only.
+
+Each round is a row of large 3D S-box cubes, with R1 at the top and the
+ciphertext row at the bottom. Active cubes and the wires leaving them are
+red; bit wires start at the cube faces so it is clear which S-box they come
+from. The background is white and the full permutation wiring is optional for
+clarity. The model can be rotated/zoomed and downloaded as interactive HTML.
+
+> An S-box input difference generally has several possible output
+> differences. The UI rule (most probable / lowest weight / first possible)
+> selects one possible path, so changing the rule changes the propagated
+> trail.
 
 The UI is bound to `127.0.0.1` and is only for your local machine. The first
 launch via `start_ui.bat` installs missing UI dependencies automatically.
@@ -306,8 +313,9 @@ milpcrypt/
 │   ├── report.py     # terminal tables, CSV/JSON/text export
 │   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
 │   ├── spn.py        # SPN MILP model, LP export, active-S-box solve
-│   ├── three_d.py    # row-layer Plotly 3D wiring diagram
-│   ├── ui_3d_editor.py  # editable difference table + 3D editor
+│   ├── propagation.py # deterministic input-difference propagation
+│   ├── three_d.py    # cube-based Plotly 3D wiring diagram
+│   ├── ui_3d_editor.py  # input-difference-driven 3D editor
 │   ├── ui_app.py     # Streamlit graphical interface
 │   ├── thesis.py     # printed tables + automated consistency checks
 │   └── cli.py        # python -m milpcrypt
@@ -332,7 +340,7 @@ milpcrypt/
 - [x] Generic bit-permutation SPN MILP model, LP export, characteristic recovery
 - [x] PRESENT active-S-box bounds (5-round = 10, 10-round = 20, proven)
 - [x] Local graphical UI with one-click launcher
-- [x] Editable 3D differential-characteristic editor with red propagation paths
+- [x] Input-difference-driven 3D characteristic editor with cube S-boxes and red propagation wires
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the **correct** DDTs, and verify every remaining impossible path is cut

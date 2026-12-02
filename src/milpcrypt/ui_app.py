@@ -818,8 +818,8 @@ def render_active_tab(sidebar_sbox) -> None:
         )
     st.code(solution.format_text())
     st.caption(
-        "Open the **3D editor** tab to edit the round differences and inspect "
-        "the characteristic as an interactive 3D model."
+        "Open the **3D editor** tab to enter an input difference and inspect "
+        "the propagated characteristic as an interactive 3D model."
     )
     solution_json = json.dumps(
         solution.to_dict(), indent=2
@@ -836,10 +836,10 @@ def render_active_tab(sidebar_sbox) -> None:
 # ---------------------------------------------------------------------------
 # 3D characteristic
 # ---------------------------------------------------------------------------
-def render_three_d_tab() -> None:
+def render_three_d_tab(sbox=None) -> None:
     from milpcrypt.ui_3d_editor import render_3d_editor_tab
 
-    render_3d_editor_tab()
+    render_3d_editor_tab(sbox)
 
 
 # ---------------------------------------------------------------------------
@@ -949,10 +949,11 @@ def render_help_tab() -> None:
         model to download its Gurobi LP file, or solve to get the
         characteristic.
 
-        **4. 3D editor.** Edit per-round S-box output differences as hex
-        nibbles and immediately see active S-boxes and red permutation wires
-        in an interactive 3D wiring diagram. It can seed the table from a
-        solved characteristic or start from a blank PRESENT structure.
+        **4. 3D editor.** Enter only the round-1 S-box input difference.
+        A selected S-box output rule propagates the difference through every
+        round; intermediate values are read-only. Active S-boxes are red
+        cubes and the wires leaving them are red. R1 is at the top and the
+        ciphertext row is at the bottom. The background is white for clarity.
 
         **5. Thesis checks.** Run the automated count/DDT comparison.
 
@@ -1006,7 +1007,7 @@ def main() -> None:
     with tabs[3]:
         render_active_tab(sbox)
     with tabs[4]:
-        render_three_d_tab()
+        render_three_d_tab(sbox)
     with tabs[5]:
         render_thesis_tab()
     with tabs[6]:

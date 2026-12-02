@@ -1,4 +1,4 @@
-"""Editable 3D characteristic editor page for the Streamlit UI."""
+"""Input-driven editable 3D characteristic page."""
 
 from __future__ import annotations
 
@@ -9,6 +9,12 @@ from dataclasses import dataclass
 import pandas as pd
 import streamlit as st
 
+from milpcrypt import SBox, get_preset
+from milpcrypt.propagation import OutputRule, propagate_input_difference
+from milpcrypt.three_d import build_wiring_figure
+
+_PRESENT_PERMUTATION = tuple((16 * index) % 63 for index in range(63)) + (63,)
+
 
 @dataclass(frozen=True)
 class _Structure:
@@ -17,6 +23,7 @@ class _Structure:
     num_sboxes: int
     permutation: tuple[int, ...]
     rounds: int
+    sbox: SBox
 
     @property
     def block_bits(self) -> int:
@@ -27,26 +34,31 @@ def _hex_width(bits: int) -> int:
     return max(1, (bits + 3) // 4)
 
 
-def _output_rows(
-    structure: _Structure, outputs
-) -> list[list[str]]:
+def _bits_to_hex(bits) -> str:
+    width = max(1, (len(bits) + 3) // 4)
+    value = 0
+    for bit in bits:
+        value = (value << 1) | (1 if bit else 0)
+    return f"{value:0{width}X}"
+
+
+def _bits_to_nibbles(bits, structure: _Structure) -> list[str]:
     width = _hex_width(structure.bits)
-    rows: list[list[str]] = []
-    for output in outputs:
-        row = []
-        for sbox_index in range(structure.num_sboxes):
-            offset = sbox_index * structure.bits
-            value = 0
-            for bit in output[offset : offset + structure.bits]:
-                value = (value << 1) | (1 if bit else 0)
-            row.append(f"{value:0{width}X}")
-        rows.append(row)
-    return rows
+    row: list[str] = []
+    for sbox_index in range(structure.num_sboxes):
+        offset = sbox_index * structure.bits
+        value = 0
+        for bit in bits[offset : offset + structure.bits]:
+            value = (value << 1) | (1 if bit else 0)
+        row.append(f"{value:0{width}X}")
+    return row
 
 
 def _parse_cell(cell, bits: int) -> int:
+    if cell is None:
+        return 0
     text = str(cell).strip()
-    if not text or text.lower() == "nan":
+    if not text or text.lower() in ("nan", "none"):
         return 0
     if text.lower().startswith("0x"):
         text = text[2:]
@@ -56,36 +68,33 @@ def _parse_cell(cell, bits: int) -> int:
         raise ValueError(f"geçersiz hex değeri: {cell!r}") from exc
     if not 0 <= value < (1 << bits):
         raise ValueError(
-            f"hücre değeri {cell!r} {bits}-bit aralığında değil"
+            f"değer {cell!r} {bits}-bit aralığında değil"
         )
     return value
 
 
-def _bits_from_table(
-    edited: pd.DataFrame, structure: _Structure
-) -> list[tuple[int, ...]]:
-    rows: list[tuple[int, ...]] = []
-    for _, row in edited.iterrows():
-        bits: list[int] = []
-        for cell in row.tolist():
-            value = _parse_cell(cell, structure.bits)
-            bits.extend(
-                int(bit)
-                for bit in f"{value:0{structure.bits}b}"
-            )
-        if len(bits) != structure.block_bits:
-            raise ValueError("tablo satırı blok boyutuyla uyuşmuyor")
-        rows.append(tuple(bits))
-    if len(rows) != structure.rounds:
-        raise ValueError("tablo tur sayısıyla uyuşmuyor")
-    return rows
+def _row_to_bits(row, structure: _Structure) -> tuple[int, ...]:
+    bits: list[int] = []
+    for cell in row.tolist():
+        value = _parse_cell(cell, structure.bits)
+        bits.extend(
+            int(bit) for bit in f"{value:0{structure.bits}b}"
+        )
+    if len(bits) != structure.block_bits:
+        raise ValueError("girdi satırı blok boyutuyla uyuşmuyor")
+    return tuple(bits)
 
 
-def _ciphertext(output, structure: _Structure) -> tuple[int, ...]:
-    ciphertext = [0] * structure.block_bits
-    for source in range(structure.block_bits):
-        ciphertext[structure.permutation[source]] = output[source]
-    return tuple(ciphertext)
+def _ciphertext_hex(bits, structure: _Structure) -> str:
+    width = _hex_width(structure.bits)
+    chunks = []
+    for sbox_index in range(structure.num_sboxes):
+        offset = sbox_index * structure.bits
+        value = 0
+        for bit in bits[offset : offset + structure.bits]:
+            value = (value << 1) | (1 if bit else 0)
+        chunks.append(f"{value:0{width}X}")
+    return "".join(chunks)
 
 
 def _download(label: str, data: bytes, name: str, mime: str, key: str) -> None:
@@ -99,42 +108,51 @@ def _download(label: str, data: bytes, name: str, mime: str, key: str) -> None:
     )
 
 
-def render_3d_editor_tab() -> None:
-    st.subheader("Editable 3D differential characteristic")
+def _present_structure(rounds: int) -> _Structure:
+    return _Structure(
+        name="PRESENT",
+        bits=4,
+        num_sboxes=16,
+        permutation=_PRESENT_PERMUTATION,
+        rounds=int(rounds),
+        sbox=get_preset("present"),
+    )
+
+
+def _sbox_for_solution(solution, sidebar_sbox):
+    model = st.session_state.get("spn_model")
+    if model is not None:
+        spn = getattr(model, "spn", None)
+        if (
+            spn is not None
+            and spn.bits == solution.bits
+            and spn.num_sboxes == solution.num_sboxes
+            and tuple(spn.permutation) == tuple(solution.permutation)
+        ):
+            return spn.sbox
+    if (
+        sidebar_sbox is not None
+        and sidebar_sbox.bits == solution.bits
+        and solution.block_bits % sidebar_sbox.bits == 0
+    ):
+        return sidebar_sbox
+    if solution.spn_name.upper().startswith("PRESENT"):
+        return get_preset("present")
+    return None
+
+
+def render_3d_editor_tab(sidebar_sbox=None) -> None:
+    st.subheader("Input-driven 3D differential characteristic")
     st.caption(
-        "Each row is the S-box output difference of one round. Edit the hex "
-        "nibbles and the 3D editor updates: active S-boxes are red and the "
-        "following permutation wires are red. Rotate with the mouse and "
-        "scroll to zoom."
+        "Only the round-1 S-box input difference is editable. The selected "
+        "S-box output rule propagates the difference through every round; "
+        "intermediate values are computed and shown read-only."
     )
 
     solution = st.session_state.get("spn_solution")
     has_solution = bool(
         solution is not None and getattr(solution, "permutation", None)
     )
-
-    if not has_solution:
-        st.info(
-            "No solved characteristic is loaded. You can enter differences "
-            "manually below, or solve a PRESENT-10 demo first."
-        )
-        if st.button(
-            "Solve PRESENT-10 demo and load it", key="three_d_solve_demo"
-        ):
-            try:
-                from milpcrypt.spn import SPN, SPNModel
-
-                with st.spinner(
-                    "PRESENT-10 çözülüyor (5-round window)..."
-                ):
-                    model = SPNModel(SPN.present(10), window_size=5)
-                    solved = model.solve(time_limit=60)
-            except Exception as exc:
-                st.error(str(exc))
-            else:
-                st.session_state["spn_solution"] = solved
-                st.session_state["spn_model"] = model
-                st.rerun()
 
     options = ["PRESENT preset"]
     if has_solution:
@@ -152,15 +170,25 @@ def render_3d_editor_tab() -> None:
         horizontal=True,
         key="three_d_structure",
     )
+
+    rounds_input = 10
     if structure_choice == "Solved model":
+        sbox = _sbox_for_solution(solution, sidebar_sbox)
+        if sbox is None:
+            st.error(
+                "This solved structure is missing its S-box. Solve it again "
+                "in the Active S-boxes tab."
+            )
+            return
         structure = _Structure(
             name=solution.spn_name,
             bits=solution.bits,
             num_sboxes=solution.num_sboxes,
             permutation=tuple(solution.permutation),
             rounds=solution.rounds,
+            sbox=sbox,
         )
-        rounds_input = solution.rounds
+        solved_input = tuple(solution.round_data[0].state_in)
     else:
         rounds_input = columns[1].number_input(
             "Rounds",
@@ -169,39 +197,17 @@ def render_3d_editor_tab() -> None:
             value=10,
             key="three_d_rounds",
         )
-        try:
-            from milpcrypt.spn import SPN
-
-            spn = SPN.present(int(rounds_input))
-        except Exception as exc:
-            st.error(str(exc))
-            return
-        structure = _Structure(
-            name=spn.name,
-            bits=spn.bits,
-            num_sboxes=spn.num_sboxes,
-            permutation=tuple(spn.permutation),
-            rounds=spn.rounds,
-        )
-
-    solved_outputs = None
-    if has_solution:
-        same_structure = (
-            solution.bits == structure.bits
-            and solution.num_sboxes == structure.num_sboxes
-            and solution.rounds == structure.rounds
-            and tuple(solution.permutation) == structure.permutation
-        )
-        if same_structure:
-            solved_outputs = [
-                tuple(item.state_out) for item in solution.round_data
-            ]
-
-    solution_token = "none"
-    if solved_outputs is not None:
-        solution_token = hashlib.sha1(
-            json.dumps(solved_outputs).encode("utf-8")
-        ).hexdigest()
+        structure = _present_structure(int(rounds_input))
+        solved_input = None
+        if has_solution:
+            same_structure = (
+                solution.bits == structure.bits
+                and solution.num_sboxes == structure.num_sboxes
+                and solution.rounds == structure.rounds
+                and tuple(solution.permutation) == structure.permutation
+            )
+            if same_structure:
+                solved_input = tuple(solution.round_data[0].state_in)
 
     structure_sig = hashlib.sha1(
         json.dumps(
@@ -212,138 +218,158 @@ def render_3d_editor_tab() -> None:
                 "bits": structure.bits,
                 "num_sboxes": structure.num_sboxes,
                 "permutation": list(structure.permutation),
-                "solution": solution_token,
+                "sbox": structure.sbox.to_hex,
+                "solved_input": (
+                    list(solved_input) if solved_input is not None else None
+                ),
             },
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()
 
-    if st.session_state.get("three_d_editor_sig") != structure_sig:
-        st.session_state["three_d_editor_sig"] = structure_sig
-        st.session_state["three_d_seed_mode"] = (
-            "solved" if solved_outputs is not None else "blank"
+    if st.session_state.get("three_d_input_sig") != structure_sig:
+        st.session_state["three_d_input_sig"] = structure_sig
+        st.session_state["three_d_input_mode"] = (
+            "solved" if solved_input is not None else "blank"
         )
-        st.session_state["three_d_seed_version"] = (
-            st.session_state.get("three_d_seed_version", 0) + 1
+        st.session_state["three_d_input_version"] = (
+            st.session_state.get("three_d_input_version", 0) + 1
         )
 
-    button_columns = st.columns(2)
+    width = _hex_width(structure.bits)
+    column_labels = [f"S{i}" for i in range(structure.num_sboxes)]
+    row_labels = [f"R{i}" for i in range(1, structure.rounds + 1)]
+
+    def input_frame(values) -> pd.DataFrame:
+        return pd.DataFrame(
+            [_bits_to_nibbles(values, structure)],
+            index=["Input"],
+            columns=column_labels,
+        )
+
+    button_columns = st.columns(3)
     use_solved = button_columns[0].button(
-        "Use solved characteristic",
-        disabled=solved_outputs is None,
-        key="three_d_use_solved",
+        "Use solved input",
+        disabled=solved_input is None,
+        key="three_d_use_input",
         use_container_width=True,
     )
-    clear_all = button_columns[1].button(
-        "Clear all differences",
-        key="three_d_clear_all",
+    clear_input = button_columns[1].button(
+        "Clear input",
+        key="three_d_clear_input",
+        use_container_width=True,
+    )
+    example_input = button_columns[2].button(
+        "Example: activate S0",
+        key="three_d_example_input",
         use_container_width=True,
     )
     if use_solved:
-        st.session_state["three_d_seed_mode"] = "solved"
-        st.session_state["three_d_seed_version"] = (
-            st.session_state.get("three_d_seed_version", 0) + 1
+        st.session_state["three_d_input_mode"] = "solved"
+        st.session_state["three_d_input_version"] = (
+            st.session_state.get("three_d_input_version", 0) + 1
         )
-    if clear_all:
-        st.session_state["three_d_seed_mode"] = "blank"
-        st.session_state["three_d_seed_version"] = (
-            st.session_state.get("three_d_seed_version", 0) + 1
+    if clear_input:
+        st.session_state["three_d_input_mode"] = "blank"
+        st.session_state["three_d_input_version"] = (
+            st.session_state.get("three_d_input_version", 0) + 1
+        )
+    if example_input:
+        st.session_state["three_d_input_mode"] = "example"
+        st.session_state["three_d_input_version"] = (
+            st.session_state.get("three_d_input_version", 0) + 1
         )
 
-    seed_mode = st.session_state.get(
-        "three_d_seed_mode",
-        "solved" if solved_outputs is not None else "blank",
-    )
-    if seed_mode == "solved" and solved_outputs is not None:
-        seed_outputs = solved_outputs
+    mode = st.session_state.get("three_d_input_mode", "blank")
+    if mode == "solved" and solved_input is not None:
+        input_bits = solved_input
+    elif mode == "example":
+        example_bits = [0] * structure.block_bits
+        example_bits[structure.bits - 1] = 1
+        input_bits = tuple(example_bits)
     else:
-        seed_outputs = [
-            tuple(0 for _ in range(structure.block_bits))
-            for _ in range(structure.rounds)
-        ]
+        input_bits = tuple(0 for _ in range(structure.block_bits))
 
-    width = _hex_width(structure.bits)
-    row_labels = [f"R{index}" for index in range(1, structure.rounds + 1)]
-    column_labels = [
-        f"S{index}" for index in range(structure.num_sboxes)
-    ]
-    seed_frame = pd.DataFrame(
-        _output_rows(structure, seed_outputs),
-        index=row_labels,
-        columns=column_labels,
+    input_key = (
+        f"three_d_input_{structure_sig[:12]}_"
+        f"{st.session_state.get('three_d_input_version', 0)}"
     )
-
-    st.markdown("**Round S-box output differences (hex)**")
+    st.markdown("**Round-1 input difference (only editable field)**")
     edited = st.data_editor(
-        seed_frame,
-        key=(
-            f"three_d_editor_{structure_sig[:12]}_"
-            f"{st.session_state.get('three_d_seed_version', 0)}"
-        ),
+        input_frame(input_bits),
+        key=input_key,
         num_rows="fixed",
         use_container_width=True,
         column_config={
-            column: st.column_config.TextColumn(
-                column, max_chars=width
-            )
+            column: st.column_config.TextColumn(column, max_chars=width)
             for column in column_labels
         },
     )
-
     try:
-        round_outputs = _bits_from_table(edited, structure)
+        input_bits = _row_to_bits(edited.iloc[0], structure)
     except ValueError as exc:
         st.error(str(exc))
         return
 
-    control_columns = st.columns(3)
-    show_all_wires = control_columns[0].checkbox(
+    rule_labels = {
+        rule.label: rule
+        for rule in (
+            OutputRule.MAX_PROBABILITY,
+            OutputRule.LOWEST_WEIGHT,
+            OutputRule.FIRST,
+        )
+    }
+    rule_label = st.selectbox(
+        "S-box output selection rule",
+        list(rule_labels),
+        key="three_d_rule",
+    )
+    rule = rule_labels[rule_label]
+    st.caption(
+        "An S-box input difference can have several possible output "
+        "differences. The selected rule chooses one possible output at every "
+        "active S-box; changing the rule changes the propagated trail."
+    )
+
+    try:
+        result = propagate_input_difference(
+            structure.sbox,
+            structure.permutation,
+            input_difference=input_bits,
+            rounds=structure.rounds,
+            rule=rule,
+            name=structure.name,
+        )
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    controls = st.columns(3)
+    show_all_wires = controls[0].checkbox(
         "Show all permutation wires",
-        value=True,
+        value=False,
         key="three_d_show_all",
     )
-    show_inactive = control_columns[1].checkbox(
+    show_inactive = controls[1].checkbox(
         "Show passive S-boxes",
         value=True,
         key="three_d_show_inactive",
     )
-    show_labels = control_columns[2].checkbox(
-        "Show S labels",
+    show_labels = controls[2].checkbox(
+        "Show S-box labels",
         value=True,
         key="three_d_show_labels",
     )
 
-    try:
-        from milpcrypt.three_d import build_wiring_figure
-    except ImportError as exc:
-        st.error(
-            f"3D plotting requires plotly: {exc}. "
-            'Install with `python -m pip install -e ".[ui]"`.'
-        )
-        return
-
-    active_total = sum(
-        1
-        for output in round_outputs
-        for sbox_index in range(structure.num_sboxes)
-        if any(
-            output[
-                sbox_index * structure.bits :
-                (sbox_index + 1) * structure.bits
-            ]
-        )
-    )
-    ciphertext = _ciphertext(round_outputs[-1], structure)
-    cipher_hex = "".join(
-        f"{int(''.join(str(bit) for bit in ciphertext[index:index + structure.bits]), 2):0{width}X}"
-        for index in range(0, structure.block_bits, structure.bits)
-    )
-
+    ciphertext = result.ciphertext_difference
     metrics = st.columns(4)
-    metrics[0].metric("Active S-boxes", active_total)
-    metrics[1].metric("Rounds", structure.rounds)
-    metrics[2].metric("S-boxes", structure.num_sboxes)
-    metrics[3].metric("Ciphertext Δ", f"0x{cipher_hex}")
+    metrics[0].metric("Total active S-boxes", result.total_active_sboxes)
+    metrics[1].metric("Rounds", result.rounds)
+    metrics[2].metric("Input Δ", f"0x{_bits_to_hex(input_bits)}")
+    metrics[3].metric(
+        "Ciphertext Δ",
+        f"0x{_ciphertext_hex(ciphertext, structure)}",
+    )
 
     try:
         figure = build_wiring_figure(
@@ -351,7 +377,8 @@ def render_3d_editor_tab() -> None:
             bits=structure.bits,
             num_sboxes=structure.num_sboxes,
             permutation=structure.permutation,
-            round_outputs=round_outputs,
+            round_outputs=[item.state_out for item in result.round_data],
+            round_inputs=[item.state_in for item in result.round_data],
             show_all_wires=show_all_wires,
             show_inactive=show_inactive,
             show_labels=show_labels,
@@ -365,21 +392,11 @@ def render_3d_editor_tab() -> None:
     html = figure.to_html(
         include_plotlyjs="cdn", full_html=True
     ).encode("utf-8")
-    payload = {
-        "structure": {
-            "name": structure.name,
-            "bits": structure.bits,
-            "num_sboxes": structure.num_sboxes,
-            "permutation": list(structure.permutation),
-            "rounds": structure.rounds,
-        },
-        "round_outputs": [list(output) for output in round_outputs],
-        "ciphertext": list(ciphertext),
-        "ciphertext_hex": cipher_hex,
-    }
+    payload = result.to_dict()
+    payload["sbox"] = structure.sbox.to_hex
     json_bytes = json.dumps(payload, indent=2).encode("utf-8")
-    download_columns = st.columns(2)
-    with download_columns[0]:
+    downloads = st.columns(2)
+    with downloads[0]:
         _download(
             "Download interactive 3D HTML",
             html,
@@ -387,51 +404,74 @@ def render_3d_editor_tab() -> None:
             "text/html",
             "three_d_editor_html",
         )
-    with download_columns[1]:
+    with downloads[1]:
         _download(
-            "Download edited differences JSON",
+            "Download propagated characteristic JSON",
             json_bytes,
-            "spn_characteristic_edited.json",
+            "spn_characteristic_propagated.json",
             "application/json",
             "three_d_editor_json",
         )
 
-    st.subheader("Active S-boxes by round")
-    table_rows = []
-    for round_index, output in enumerate(round_outputs, 1):
-        active = [
-            sbox_index
-            for sbox_index in range(structure.num_sboxes)
-            if any(
-                output[
-                    sbox_index * structure.bits :
-                    (sbox_index + 1) * structure.bits
-                ]
-            )
+    st.subheader("Automatically computed round input differences")
+    input_rows = [
+        _bits_to_nibbles(item.state_in, structure)
+        for item in result.round_data
+    ]
+    st.dataframe(
+        pd.DataFrame(
+            input_rows,
+            index=row_labels,
+            columns=column_labels,
+        ),
+        use_container_width=True,
+    )
+    with st.expander("Round output differences (read-only)"):
+        output_rows = [
+            _bits_to_nibbles(item.state_out, structure)
+            for item in result.round_data
         ]
-        table_rows.append(
+        st.dataframe(
+            pd.DataFrame(
+                output_rows,
+                index=row_labels,
+                columns=column_labels,
+            ),
+            use_container_width=True,
+        )
+
+    st.subheader("Propagation per round")
+    rows = []
+    for item in result.round_data:
+        paths = []
+        for index in item.active_sboxes:
+            delta_in, delta_out = item.sbox_paths[index]
+            paths.append(
+                f"S{index}: {delta_in:0{width}X}→{delta_out:0{width}X}"
+            )
+        rows.append(
             {
-                "round": round_index,
-                "active": len(active),
-                "S-boxes": ", ".join(str(index) for index in active),
+                "round": item.round,
+                "active": item.active_count,
+                "S-boxes": ", ".join(str(index) for index in item.active_sboxes),
+                "paths": "; ".join(paths),
             }
         )
-    st.dataframe(
-        pd.DataFrame(table_rows),
-        use_container_width=True,
-        hide_index=True,
-    )
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
     with st.expander("Nasıl okunur?"):
         st.markdown(
             """
-            - Her satır bir turun **S-box çıkış farkıdır**; hücreler 4-bit
-              hex nibble'lardır (`0`–`F`).
-            - Sıfır olmayan S-box kutuları **kırmızı** gösterilir.
-            - O turdaki aktif çıkış bitlerinden permütasyonla giden kablolar
-              **kırmızı**, tüm yapısal kablolar soluk gri gösterilir.
-            - Son turun çıkış farkı permütasyondan geçirilerek **Ciphertext**
-              satırı otomatik hesaplanır.
-            - Hücreleri düzenleyince görünüm otomatik güncellenir.
+            - Tek düzenlenebilir alan **R1 giriş farkıdır**; her S-box için
+              bir hex nibble gir (`0`–`F`).
+            - Her aktif S-box için seçilen kurala göre olası bir çıkış farkı
+              seçilir ve permütasyonla bir sonraki tura taşınır.
+            - Aktif S-box küpleri kırmızı, çıkış farkı bitlerinden gelen
+              kablolar kırmızıdır. Büyük küplerin alt yüzeyinden çıkan
+              kablolar hangi S-box'a ait olduğunu gösterir.
+            - R1 en üsttedir; turlar aşağı doğru ilerler ve en altta
+              ciphertext satırı bulunur.
+            - Tüm permütasyon kabloları varsayılan olarak kapalıdır; beyaz
+              zeminde aktif kırmızı yolu net görmek için açabilirsin.
             """
         )

@@ -59,8 +59,9 @@ def test_3d_wiring_figure():
     assert "toy-spn" in figure.layout.title.text
     assert figure.layout.scene.zaxis.ticktext == ("R1", "R2", "Ciphertext")
     names = {trace.name for trace in figure.data}
-    assert "permutation wires" in names
-    assert "active difference path" in names
+    assert "active difference wires" in names
+    assert "active S-box" in names
+    assert "ciphertext bits" in names
 
     active_only = build_characteristic_figure(
         solution,
@@ -69,5 +70,12 @@ def test_3d_wiring_figure():
         show_labels=False,
     )
     names = {trace.name for trace in active_only.data}
-    assert "permutation wires" not in names
-    assert "active difference path" in names
+    assert "all permutation wires" not in names
+    assert "active difference wires" in names
+
+    all_wires = build_characteristic_figure(
+        solution,
+        show_all_wires=True,
+    )
+    names = {trace.name for trace in all_wires.data}
+    assert "all permutation wires" in names

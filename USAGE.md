@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
 **Last updated:** 2026-12-02
-**Version:** 0.8.0
+**Version:** 0.9.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -87,7 +87,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 74 tests and should pass on a clean checkout.
+The test suite currently has 76 tests and should pass on a clean checkout.
 
 ---
 
@@ -565,27 +565,33 @@ Tabs:
 - **Differentials** — browse/filter paths and export CSV/JSON
 - **Convex hull** — upload a differential TXT/CSV and compute facets
 - **Active S-boxes** — build/download the LP model, solve, inspect the characteristic
-- **3D editor** — editable per-round difference table and an interactive 3D wiring diagram
+- **3D editor** — input-difference-driven 3D characteristic with cube S-boxes and red propagation wires
 - **Thesis checks** — run the count/DDT consistency checks
 - **Tests** — run `pytest` inside the app
 - **Help** — in-app guide
 
-The **3D editor** tab works like a classic SPN differential diagram:
+The **3D editor** tab takes a single editable input:
 
-- Each row is one round's **S-box output difference**, entered as one hex
-  nibble per S-box (`0`–`F`).
-- Nonzero S-boxes are red; active output bits produce **red permutation
-  wires** to the next round.
-- All structural wires can be shown faintly in the background.
-- The final permutation produces a **Ciphertext** row automatically.
-- Editing any cell immediately re-colors the view.
-- You can seed the table from the current solved characteristic, clear it,
-  or start from a blank PRESENT structure.
-- Rotate with the mouse, scroll to zoom, hover nodes for details, and
-  download the interactive 3D HTML or the edited differences as JSON.
+- Enter the **round-1 S-box input difference**, one hex nibble per S-box
+  (`0`–`F`). This is the only editable difference.
+- Pick an S-box output rule: **most probable** (DDT maximum), **lowest output
+  weight**, or **first possible output**.
+- Every active S-box gets one possible output difference from that rule;
+  the difference is permuted to the next round and propagated to the last
+  round automatically. All intermediate values are read-only.
+- R1 is at the **top**; later rounds go downward and the final **Ciphertext**
+  row is at the bottom.
+- S-boxes are rendered as **large 3D cubes**. Active cubes and the wires
+  leaving them are **red**; the bit wires start at the cube faces so their
+  originating S-box is clear.
+- The background is **white**. The complete permutation wiring is optional
+  (off by default) to keep the active path readable.
+- Rotate with the mouse, scroll to zoom, hover a cube for Δin/Δout, and
+  download the interactive 3D HTML or propagated characteristic JSON.
 
-If no solved characteristic is loaded, the tab offers a one-click
-PRESENT-10 demo, but you can also enter differences manually.
+> An S-box input difference usually has several possible output differences.
+> The selected rule chooses one possible path; changing the rule can change
+> the active pattern.
 
 Every long action has a spinner; results are downloadable. The launcher
 `start_ui.bat` installs the UI dependencies on first use if Streamlit is
@@ -765,11 +771,12 @@ python -m milpcrypt ui
 
 Or double-click `start_ui.bat`. Use the sidebar to choose a preset/custom
 S-box, then work through the tabs. All generated reports, hull facets, LP
-models, solution JSON files, edited-difference JSON, and the interactive 3D
-HTML have download buttons, so no terminal redirection is needed. In the 3D
-editor, edit the hex S-box output differences directly in the table; the
-active S-boxes and red permutation paths update automatically. The UI is
-local to `127.0.0.1`.
+models, solution JSON files, propagated-characteristic JSON, and the
+interactive 3D HTML have download buttons, so no terminal redirection is
+needed. In the 3D editor, enter only the round-1 input difference; the
+selected S-box-output rule propagates it through every round and updates the
+cubes, red wires, read-only intermediate differences, and ciphertext
+automatically. The UI is local to `127.0.0.1`.
 
 ---
 
@@ -1486,7 +1493,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 74 tests.
+Current suite: 76 tests.
 
 ### Add a new S-box preset
 
@@ -1560,7 +1567,7 @@ a generic bit-permutation SPN MILP model with PRESENT bounds, and a local UI**.
 - [x] Active-S-box minimization and characteristic recovery
 - [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
 - [x] Local Streamlit UI with one-click launcher
-- [x] Editable 3D differential-characteristic editor with red propagation paths
+- [x] Input-difference-driven 3D characteristic editor with cube S-boxes and red propagation wires
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the correct DDTs and verify every remaining impossible path is cut
@@ -1576,6 +1583,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.9.0 | Rebuilt the 3D editor around a single input difference with automatic S-box-output propagation, large cube S-boxes, white background, R1-at-top layout, and red bit wires originating from cube faces; test suite now 76 tests |
 | 2026-12-02 | 0.8.0 | Replaced the 3D viewer with an editable row-per-round characteristic editor: edit S-box output differences, see active boxes and red permutation paths, and compute the ciphertext row automatically; test suite still 74 tests |
 | 2026-12-02 | 0.7.0 | Added the interactive 3D differential-characteristic view to the UI, with active bit/S-box/structural connection modes and HTML export; test suite now 74 tests |
 | 2026-12-02 | 0.6.0 | Added the local Streamlit UI (`milpcrypt ui`, `start_ui.bat`) with tabs for S-boxes, differentials, hulls, active-S-box models, thesis checks, and tests; test suite now 73 tests |
