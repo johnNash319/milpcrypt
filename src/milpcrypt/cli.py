@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -278,6 +279,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="build/write the model but do not solve it",
     )
     active.set_defaults(handler=_cmd_active_sboxes)
+
+    ui = subparsers.add_parser(
+        "ui",
+        help="launch the local graphical user interface",
+    )
+    ui.add_argument(
+        "--port",
+        type=int,
+        default=8501,
+        help="local Streamlit port (default: 8501)",
+    )
+    ui.set_defaults(handler=_cmd_ui)
 
     thesis = subparsers.add_parser(
         "thesis-check",
@@ -568,6 +581,40 @@ def _cmd_active_sboxes(args: argparse.Namespace) -> int:
         path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote JSON: {path}")
     return 0
+
+
+def _cmd_ui(args: argparse.Namespace) -> int:
+    try:
+        import streamlit  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "the UI requires streamlit; install with "
+            'python -m pip install -e ".[ui]"'
+        ) from exc
+
+    app = Path(__file__).with_name("ui_app.py")
+    if not app.exists():
+        raise RuntimeError(f"UI app not found: {app}")
+
+    command = [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        str(app),
+        "--server.address",
+        "127.0.0.1",
+        "--server.port",
+        str(args.port),
+        "--server.headless",
+        "false",
+        "--browser.gatherUsageStats",
+        "false",
+    ]
+    try:
+        return subprocess.call(command)
+    except KeyboardInterrupt:
+        return 0
 
 
 def _cmd_thesis_check(args: argparse.Namespace) -> int:

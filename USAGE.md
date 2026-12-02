@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
 **Last updated:** 2026-12-02
-**Version:** 0.5.0
+**Version:** 0.6.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -39,6 +39,7 @@ project overview, thesis context, and the PRESENT DDT validation finding, see
 - The core extraction code uses **only the Python standard library**
 - Convex hull: `scipy` (+ NumPy)
 - SPN MILP model: `gurobipy` + `scipy` (Gurobi license required)
+- Graphical UI: `streamlit`
 
 ### Clone and install
 
@@ -48,12 +49,13 @@ you must authenticate as the owner, `johnNash319`:
 ```powershell
 git clone https://github.com/johnNash319/milpcrypt.git
 cd milpcrypt
-python -m pip install -e ".[dev,milp]"
+python -m pip install -e ".[dev,milp,ui]"
 ```
 
 The editable install makes `milpcrypt` importable and installs `pytest`,
-the convex-hull dependencies (`numpy`, `scipy`), and `gurobipy` for the SPN
-model. Use `".[dev]"` if you only need extraction and hull work.
+the convex-hull dependencies (`numpy`, `scipy`), `gurobipy` for the SPN
+model, and `streamlit` for the UI. Use `".[dev]"` if you only need
+extraction and hull work.
 The console script `milpcrypt` may not be on `PATH` on Windows, so the
 documentation uses the portable form:
 
@@ -72,6 +74,9 @@ python -m pip install -e ".[hull]"
 
 # Full SPN MILP model support (Gurobi + scipy)
 python -m pip install -e ".[milp]"
+
+# Streamlit UI
+python -m pip install -e ".[ui]"
 ```
 
 ### Verify the installation
@@ -82,7 +87,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 72 tests and should pass on a clean checkout.
+The test suite currently has 73 tests and should pass on a clean checkout.
 
 ---
 
@@ -538,6 +543,36 @@ input/output differences, and plaintext/ciphertext differences. Without
 > arbitrary bit permutation are supported. PRINCE and KLEIN have
 > non-bit-permutation linear layers and are future work.
 
+### 3.9 `ui`
+
+Launch the local graphical interface:
+
+```powershell
+python -m milpcrypt ui
+# or simply double-click start_ui.bat in the repository root
+```
+
+The UI is served on `127.0.0.1` and opens in the default browser. Use
+`--port` if the default 8501 is occupied:
+
+```powershell
+python -m milpcrypt ui --port 8502
+```
+
+Tabs:
+
+- **S-box** — preset/custom S-box, DDT, counts, downloads
+- **Differentials** — browse/filter paths and export CSV/JSON
+- **Convex hull** — upload a differential TXT/CSV and compute facets
+- **Active S-boxes** — build/download the LP model, solve, inspect the characteristic
+- **Thesis checks** — run the count/DDT consistency checks
+- **Tests** — run `pytest` inside the app
+- **Help** — in-app guide
+
+Every long action has a spinner; results are downloadable. The launcher
+`start_ui.bat` installs the UI dependencies on first use if Streamlit is
+missing.
+
 ---
 
 ## 4. Common workflows
@@ -703,6 +738,17 @@ python -m milpcrypt active-sboxes `
 what makes the PRESENT-10 proof fast. See [section 3.8](#38-active-sboxes)
 for the full option list. The LP file can be inspected without solving with
 `--build-only`.
+
+### 4.10 Use the graphical UI
+
+```powershell
+python -m milpcrypt ui
+```
+
+Or double-click `start_ui.bat`. Use the sidebar to choose a preset/custom
+S-box, then work through the tabs. All generated reports, hull facets, LP
+models, and solution JSON files have download buttons, so no terminal
+redirection is needed. The UI is local to `127.0.0.1`.
 
 ---
 
@@ -1388,6 +1434,18 @@ whether optimality was proven. Try:
 - `--sbox-inequalities milp` (the default, 21 PRESENT cuts);
 - a larger `--time-limit` if you need a monolithic proof.
 
+### The graphical UI does not start
+
+Make sure Streamlit is installed:
+
+```powershell
+python -m pip install -e ".[ui]"
+```
+
+Then launch with `python -m milpcrypt ui` or double-click `start_ui.bat`.
+If port 8501 is busy, use `python -m milpcrypt ui --port 8502`. The UI binds
+to `127.0.0.1` only.
+
 ### Pushing to the public repository from another device
 
 Anyone can clone `johnNash319/milpcrypt` without authentication. Only the
@@ -1405,7 +1463,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 72 tests.
+Current suite: 73 tests.
 
 ### Add a new S-box preset
 
@@ -1466,7 +1524,7 @@ git push
 ## 11. Roadmap
 
 Current milestone: **S-box extraction, exact hull, Sasaki-style cut reduction,
-and a generic bit-permutation SPN MILP model with PRESENT bounds**.
+a generic bit-permutation SPN MILP model with PRESENT bounds, and a local UI**.
 
 - [x] Arbitrary S-box input, DDT, possible/impossible paths
 - [x] Differential branch number and thesis impossible-path classification
@@ -1478,6 +1536,7 @@ and a generic bit-permutation SPN MILP model with PRESENT bounds**.
 - [x] Generic bit-permutation SPN MILP model with LP export
 - [x] Active-S-box minimization and characteristic recovery
 - [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
+- [x] Local Streamlit UI with one-click launcher
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the correct DDTs and verify every remaining impossible path is cut
@@ -1493,6 +1552,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.6.0 | Added the local Streamlit UI (`milpcrypt ui`, `start_ui.bat`) with tabs for S-boxes, differentials, hulls, active-S-box models, thesis checks, and tests; test suite now 73 tests |
 | 2026-12-02 | 0.5.0 | Added SPN MILP model constructor, Gurobi LP export, Sasaki-style set-cover cuts, active-S-box solve/characteristics, and 5-round window decomposition proving PRESENT-10 = 20; test suite now 72 tests |
 | 2026-12-02 | 0.4.0 | Added exact integer convex-hull computation from differential CSV/TXT files, with text/CSV/JSON outputs and cut statistics; test suite now 61 tests |
 | 2026-11-23 | 0.3.0 | Changed the report lines to `2n`-bit vectors (input bits followed by output bits) |

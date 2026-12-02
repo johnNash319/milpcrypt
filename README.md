@@ -19,16 +19,17 @@ The end goal is a reproducible implementation of the thesis pipeline:
 5. build full cipher models and compute minimum active S-box counts.
 
 **Current milestone:** differential extraction, exact integer convex-hull
-facets, a Sasaki-style MILP set-cover reduction of the S-box cuts, and a
-generic bit-permutation SPN model with LP export, active-S-box minimization,
-and characteristic recovery. A PRESENT preset is included.
+facets, a Sasaki-style MILP set-cover reduction of the S-box cuts, a generic
+bit-permutation SPN model with LP export, active-S-box minimization, and
+characteristic recovery, plus a local graphical UI. A PRESENT preset is
+included.
 
 ## Quick start
 
 ```powershell
 git clone https://github.com/johnNash319/milpcrypt.git
 cd milpcrypt
-python -m pip install -e ".[dev,milp]"
+python -m pip install -e ".[dev,milp,ui]"
 
 python -m milpcrypt presets
 python -m milpcrypt info present
@@ -44,6 +45,9 @@ python -m pytest
 `milpcrypt.exe` is installed in the Python scripts directory, but
 `python -m milpcrypt ...` works without touching `PATH`.
 
+For the graphical UI, double-click `start_ui.bat` or run
+`python -m milpcrypt ui` in a separate terminal.
+
 ### Commands
 
 | Command | Purpose |
@@ -57,11 +61,34 @@ python -m pytest
 | `report SPEC --output PATH` | write a bit-vector `Possibles:` / `Impossibles:` report (`--skip-zero-path` omits `(0,0)`) |
 | `hull INPUT` | compute exact integer facets of the convex hull of a differential CSV/TXT file |
 | `active-sboxes` | build/solve an SPN MILP for minimum active S-boxes; export LP and characteristic |
+| `ui` | launch the local graphical user interface |
 | `thesis-check` | compare computed values with the thesis tables/text (`--strict` exits 1 on failure) |
 
 `SPEC` can be a preset name, a path to a text file, a hex nibble string
 (`c56b90ad3ef84712`), or a comma-separated value list
 (`12,5,6,11,9,0,10,13,3,14,15,8,4,7,1,2`).
+
+## Graphical UI
+
+No terminal arguments are required. Double-click **`start_ui.bat`** in the
+repository root, or run:
+
+```powershell
+python -m milpcrypt ui
+```
+
+The local Streamlit app opens in your browser and provides tabs for:
+
+- **S-box** — DDT, summary, and downloadable reports
+- **Differentials** — browse possible/impossible paths and export CSV/JSON
+- **Convex hull** — upload the previous TXT/CSV and compute facets
+- **Active S-boxes** — build the SPN LP model or solve it and inspect the characteristic
+- **Thesis checks** — run the automated count/DDT comparison
+- **Tests** — run `pytest` and see the output
+- **Help** — a short in-app guide
+
+The UI is bound to `127.0.0.1` and is only for your local machine. The first
+launch via `start_ui.bat` installs missing UI dependencies automatically.
 
 ### Example
 
@@ -262,12 +289,14 @@ finding**, not a solver error.
 milpcrypt/
 ├── pyproject.toml
 ├── USAGE.md
+├── start_ui.bat       # double-click launcher for the graphical UI
 ├── src/milpcrypt/
 │   ├── sbox.py       # DDT, possible/impossible paths, branch number, classes
 │   ├── presets.py    # PRESENT, PRINCE, PRINCE inverse, KLEIN S-boxes
 │   ├── report.py     # terminal tables, CSV/JSON/text export
 │   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
 │   ├── spn.py        # SPN MILP model, LP export, active-S-box solve
+│   ├── ui_app.py     # Streamlit graphical interface
 │   ├── thesis.py     # printed tables + automated consistency checks
 │   └── cli.py        # python -m milpcrypt
 ├── tests/
@@ -290,6 +319,7 @@ milpcrypt/
 - [x] Automated thesis-table and count validation
 - [x] Generic bit-permutation SPN MILP model, LP export, characteristic recovery
 - [x] PRESENT active-S-box bounds (5-round = 10, 10-round = 20, proven)
+- [x] Local graphical UI with one-click launcher
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the **correct** DDTs, and verify every remaining impossible path is cut
@@ -305,3 +335,5 @@ milpcrypt/
 * Active-S-box MILP: `gurobipy` + `scipy`
   (`python -m pip install -e ".[milp]"`; `gbTest.py` checks the Gurobi
   installation)
+* Graphical UI: `streamlit` (`python -m pip install -e ".[ui]"`; the
+  `start_ui.bat` launcher installs it on first use if necessary)
