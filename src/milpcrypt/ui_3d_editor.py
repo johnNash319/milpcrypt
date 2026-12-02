@@ -1,16 +1,21 @@
-"""Input-driven editable 3D characteristic page."""
+"""Manual S-box-output-driven 3D differential characteristic editor."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 from dataclasses import dataclass
+from fractions import Fraction
 
 import pandas as pd
 import streamlit as st
 
 from milpcrypt import SBox, get_preset
-from milpcrypt.propagation import OutputRule, propagate_input_difference
+from milpcrypt.characteristic import (
+    characteristic_probability,
+    format_probability,
+    log2_probability,
+)
 from milpcrypt.three_d import build_wiring_figure
 
 _PRESENT_PERMUTATION = tuple((16 * index) % 63 for index in range(63)) + (63,)
@@ -30,16 +35,34 @@ class _Structure:
         return self.bits * self.num_sboxes
 
 
+@dataclass(frozen=True)
+class _CompletedRound:
+    round: int
+    state_in: tuple[int, ...]
+    state_out: tuple[int, ...]
+    active_sboxes: tuple[int, ...]
+    paths: tuple[tuple[int, int], ...]
+    probability: Fraction
+
+
 def _hex_width(bits: int) -> int:
     return max(1, (bits + 3) // 4)
 
 
-def _bits_to_hex(bits) -> str:
-    width = max(1, (len(bits) + 3) // 4)
+def _bits_to_int(bits) -> int:
     value = 0
     for bit in bits:
         value = (value << 1) | (1 if bit else 0)
-    return f"{value:0{width}X}"
+    return value
+
+
+def _value_hex(value: int, bits: int) -> str:
+    return f"0x{value:0{_hex_width(bits)}X}"
+
+
+def _bits_to_hex(bits) -> str:
+    width = max(1, (len(bits) + 3) // 4)
+    return f"{_bits_to_int(bits):0{width}X}"
 
 
 def _bits_to_nibbles(bits, structure: _Structure) -> list[str]:
@@ -47,10 +70,9 @@ def _bits_to_nibbles(bits, structure: _Structure) -> list[str]:
     row: list[str] = []
     for sbox_index in range(structure.num_sboxes):
         offset = sbox_index * structure.bits
-        value = 0
-        for bit in bits[offset : offset + structure.bits]:
-            value = (value << 1) | (1 if bit else 0)
-        row.append(f"{value:0{width}X}")
+        row.append(
+            f"{_bits_to_int(bits[offset:offset + structure.bits]):0{width}X}"
+        )
     return row
 
 
@@ -77,12 +99,32 @@ def _row_to_bits(row, structure: _Structure) -> tuple[int, ...]:
     bits: list[int] = []
     for cell in row.tolist():
         value = _parse_cell(cell, structure.bits)
-        bits.extend(
-            int(bit) for bit in f"{value:0{structure.bits}b}"
-        )
+        bits.extend(int(bit) for bit in f"{value:0{structure.bits}b}")
     if len(bits) != structure.block_bits:
         raise ValueError("girdi satırı blok boyutuyla uyuşmuyor")
     return tuple(bits)
+
+
+def _output_from_selection(
+    state_in: tuple[int, ...],
+    choices: dict[int, int],
+    structure: _Structure,
+) -> tuple[int, ...]:
+    output = [0] * structure.block_bits
+    for sbox_index, delta_out in choices.items():
+        offset = sbox_index * structure.bits
+        for bit_index in range(structure.bits):
+            output[offset + bit_index] = (
+                delta_out >> (structure.bits - 1 - bit_index)
+            ) & 1
+    return tuple(output)
+
+
+def _next_state(output: tuple[int, ...], permutation) -> tuple[int, ...]:
+    state = [0] * len(output)
+    for source in range(len(output)):
+        state[permutation[source]] = output[source]
+    return tuple(state)
 
 
 def _ciphertext_hex(bits, structure: _Structure) -> str:
@@ -90,10 +132,9 @@ def _ciphertext_hex(bits, structure: _Structure) -> str:
     chunks = []
     for sbox_index in range(structure.num_sboxes):
         offset = sbox_index * structure.bits
-        value = 0
-        for bit in bits[offset : offset + structure.bits]:
-            value = (value << 1) | (1 if bit else 0)
-        chunks.append(f"{value:0{width}X}")
+        chunks.append(
+            f"{_bits_to_int(bits[offset:offset + structure.bits]):0{width}X}"
+        )
     return "".join(chunks)
 
 
@@ -142,11 +183,13 @@ def _sbox_for_solution(solution, sidebar_sbox):
 
 
 def render_3d_editor_tab(sidebar_sbox=None) -> None:
-    st.subheader("Input-driven 3D differential characteristic")
+    st.subheader("Manual 3D differential characteristic")
     st.caption(
-        "Only the round-1 S-box input difference is editable. The selected "
-        "S-box output rule propagates the difference through every round; "
-        "intermediate values are computed and shown read-only."
+        "Only the round-1 input difference is editable. Each active S-box "
+        "offers its possible DDT output differences in a combobox. Select them "
+        "round by round; the next round is generated from your selections and "
+        "the total characteristic probability is the product of the chosen "
+        "S-box path probabilities."
     )
 
     solution = st.session_state.get("spn_solution")
@@ -171,7 +214,6 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         key="three_d_structure",
     )
 
-    rounds_input = 10
     if structure_choice == "Solved model":
         sbox = _sbox_for_solution(solution, sidebar_sbox)
         if sbox is None:
@@ -209,6 +251,12 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
             if same_structure:
                 solved_input = tuple(solution.round_data[0].state_in)
 
+    solution_token = "none"
+    if solved_input is not None:
+        solution_token = hashlib.sha1(
+            json.dumps(list(solved_input)).encode("utf-8")
+        ).hexdigest()
+
     structure_sig = hashlib.sha1(
         json.dumps(
             {
@@ -219,9 +267,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
                 "num_sboxes": structure.num_sboxes,
                 "permutation": list(structure.permutation),
                 "sbox": structure.sbox.to_hex,
-                "solved_input": (
-                    list(solved_input) if solved_input is not None else None
-                ),
+                "solution": solution_token,
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -239,6 +285,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
     width = _hex_width(structure.bits)
     column_labels = [f"S{i}" for i in range(structure.num_sboxes)]
     row_labels = [f"R{i}" for i in range(1, structure.rounds + 1)]
+    denominator = 1 << structure.bits
 
     def input_frame(values) -> pd.DataFrame:
         return pd.DataFrame(
@@ -294,7 +341,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         f"three_d_input_{structure_sig[:12]}_"
         f"{st.session_state.get('three_d_input_version', 0)}"
     )
-    st.markdown("**Round-1 input difference (only editable field)**")
+    st.markdown("**Round-1 input difference — only editable difference**")
     edited = st.data_editor(
         input_frame(input_bits),
         key=input_key,
@@ -311,169 +358,385 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         st.error(str(exc))
         return
 
-    rule_labels = {
-        rule.label: rule
-        for rule in (
-            OutputRule.MAX_PROBABILITY,
-            OutputRule.LOWEST_WEIGHT,
-            OutputRule.FIRST,
-        )
-    }
-    rule_label = st.selectbox(
-        "S-box output selection rule",
-        list(rule_labels),
-        key="three_d_rule",
-    )
-    rule = rule_labels[rule_label]
-    st.caption(
-        "An S-box input difference can have several possible output "
-        "differences. The selected rule chooses one possible output at every "
-        "active S-box; changing the rule changes the propagated trail."
-    )
-
-    try:
-        result = propagate_input_difference(
-            structure.sbox,
-            structure.permutation,
-            input_difference=input_bits,
-            rounds=structure.rounds,
-            rule=rule,
-            name=structure.name,
-        )
-    except ValueError as exc:
-        st.error(str(exc))
-        return
-
-    controls = st.columns(3)
-    show_all_wires = controls[0].checkbox(
+    show_controls = st.columns(3)
+    show_all_wires = show_controls[0].checkbox(
         "Show all permutation wires (thin grey)",
         value=True,
         key="three_d_show_all",
     )
-    show_inactive = controls[1].checkbox(
+    show_inactive = show_controls[1].checkbox(
         "Show passive S-boxes",
         value=True,
         key="three_d_show_inactive",
     )
-    show_labels = controls[2].checkbox(
-        "Show S-box labels",
+    show_labels = show_controls[2].checkbox(
+        "Show S-box/Δ labels",
         value=True,
         key="three_d_show_labels",
     )
 
-    ciphertext = result.ciphertext_difference
-    metrics = st.columns(4)
-    metrics[0].metric("Total active S-boxes", result.total_active_sboxes)
-    metrics[1].metric("Rounds", result.rounds)
-    metrics[2].metric("Input Δ", f"0x{_bits_to_hex(input_bits)}")
-    metrics[3].metric(
-        "Ciphertext Δ",
-        f"0x{_ciphertext_hex(ciphertext, structure)}",
-    )
-
-    try:
-        figure = build_wiring_figure(
-            name=structure.name,
-            bits=structure.bits,
-            num_sboxes=structure.num_sboxes,
-            permutation=structure.permutation,
-            round_outputs=[item.state_out for item in result.round_data],
-            round_inputs=[item.state_in for item in result.round_data],
-            show_all_wires=show_all_wires,
-            show_inactive=show_inactive,
-            show_labels=show_labels,
-        )
-    except Exception as exc:
-        st.error(str(exc))
-        return
-
-    st.plotly_chart(figure, use_container_width=True, key="three_d_chart")
-
-    html = figure.to_html(
-        include_plotlyjs="cdn", full_html=True
-    ).encode("utf-8")
-    payload = result.to_dict()
-    payload["sbox"] = structure.sbox.to_hex
-    json_bytes = json.dumps(payload, indent=2).encode("utf-8")
-    downloads = st.columns(2)
-    with downloads[0]:
-        _download(
-            "Download interactive 3D HTML",
-            html,
-            "spn_characteristic_3d.html",
-            "text/html",
-            "three_d_editor_html",
-        )
-    with downloads[1]:
-        _download(
-            "Download propagated characteristic JSON",
-            json_bytes,
-            "spn_characteristic_propagated.json",
-            "application/json",
-            "three_d_editor_json",
+    left, right = st.columns([1.0, 1.45])
+    with right:
+        metrics_area = st.empty()
+        chart_area = st.empty()
+    with left:
+        st.markdown("### Δout selections")
+        st.caption(
+            "Her aktif S-box için DDT'deki olası çıktı farklarından birini seç. "
+            "Bir turdaki tüm seçimler tamamlanınca sonraki tur üretilir."
         )
 
-    st.subheader("Automatically computed round input differences")
-    input_rows = [
-        _bits_to_nibbles(item.state_in, structure)
-        for item in result.round_data
-    ]
-    st.dataframe(
-        pd.DataFrame(
-            input_rows,
-            index=row_labels,
-            columns=column_labels,
-        ),
-        use_container_width=True,
-    )
-    with st.expander("Round output differences (read-only)"):
-        output_rows = [
-            _bits_to_nibbles(item.state_out, structure)
-            for item in result.round_data
+        state = input_bits
+        completed: list[_CompletedRound] = []
+        round_probabilities: list[Fraction] = []
+        total_probability = Fraction(1, 1)
+        pending_round = None
+        pending_input = None
+        pending_active = None
+        complete = False
+
+        for round_number in range(1, structure.rounds + 1):
+            active = [
+                sbox_index
+                for sbox_index in range(structure.num_sboxes)
+                if any(
+                    state[
+                        sbox_index * structure.bits :
+                        (sbox_index + 1) * structure.bits
+                    ]
+                )
+            ]
+
+            if not active:
+                complete = True
+                break
+
+            st.markdown(f"#### Round {round_number}")
+            st.caption(f"{len(active)} active S-box(es)")
+
+            choices: dict[int, int | None] = {}
+            # Two S-box cards per row keeps the comboboxes usable.
+            for start in range(0, len(active), 2):
+                row_active = active[start : start + 2]
+                card_columns = st.columns(len(row_active))
+                for column, sbox_index in zip(card_columns, row_active):
+                    offset = sbox_index * structure.bits
+                    delta_in = _bits_to_int(
+                        state[offset : offset + structure.bits]
+                    )
+                    candidates = [
+                        (delta_out, count)
+                        for delta_out, count in enumerate(
+                            structure.sbox.ddt[delta_in]
+                        )
+                        if count > 0
+                    ]
+                    candidates.sort(key=lambda item: (-item[1], item[0]))
+                    counts = {
+                        delta_out: count for delta_out, count in candidates
+                    }
+                    option_values = [delta_out for delta_out, _ in candidates]
+                    key = (
+                        f"dout_{structure_sig[:12]}_{round_number}_"
+                        f"{sbox_index}_{delta_in}"
+                    )
+
+                    def format_option(
+                        value,
+                        *,
+                        counts=counts,
+                        width=width,
+                        denominator=denominator,
+                    ):
+                        count = counts.get(value, 0)
+                        return (
+                            f"{_value_hex(value, structure.bits)}  "
+                            f"count={count}  p={count}/{denominator}"
+                        )
+
+                    with column:
+                        st.markdown(f"**S{sbox_index}**")
+                        st.caption(
+                            f"Δin = {_value_hex(delta_in, structure.bits)}"
+                        )
+                        choices[sbox_index] = st.selectbox(
+                            "Output difference",
+                            option_values,
+                            index=None,
+                            format_func=format_option,
+                            placeholder="Select output Δ",
+                            key=key,
+                            label_visibility="collapsed",
+                        )
+
+            if any(value is None for value in choices.values()):
+                pending_round = round_number
+                pending_input = state
+                pending_active = tuple(active)
+                st.warning(
+                    f"Round {round_number}: select an output difference for "
+                    "every active S-box to continue."
+                )
+                break
+
+            selected = {
+                sbox_index: int(value)
+                for sbox_index, value in choices.items()
+                if value is not None
+            }
+            output = _output_from_selection(state, selected, structure)
+            next_state = _next_state(output, structure.permutation)
+            paths = tuple(
+                (
+                    _bits_to_int(
+                        state[
+                            sbox_index * structure.bits :
+                            (sbox_index + 1) * structure.bits
+                        ]
+                    ),
+                    selected[sbox_index],
+                )
+                for sbox_index in active
+            )
+            round_probability = characteristic_probability(
+                structure.sbox, paths
+            )
+            round_probabilities.append(round_probability)
+            total_probability *= round_probability
+
+            completed.append(
+                _CompletedRound(
+                    round=round_number,
+                    state_in=tuple(state),
+                    state_out=output,
+                    active_sboxes=tuple(active),
+                    paths=paths,
+                    probability=round_probability,
+                )
+            )
+            state = next_state
+
+            if round_number == structure.rounds:
+                complete = True
+
+        if not completed and pending_round is None:
+            st.info(
+                "The input difference is zero, so there are no active S-boxes."
+            )
+
+    # Build the 3D figure from completed rounds plus the current pending round.
+    display_inputs = [item.state_in for item in completed]
+    display_outputs = [item.state_out for item in completed]
+    display_active = [item.active_sboxes for item in completed]
+    if pending_input is not None:
+        display_inputs.append(pending_input)
+        display_outputs.append(None)
+        display_active.append(pending_active)
+
+    final_difference = state if complete and completed else None
+    active_decided = sum(len(item.active_sboxes) for item in completed)
+    if pending_active is not None:
+        active_display = active_decided + len(pending_active)
+    else:
+        active_display = active_decided
+
+    if display_inputs:
+        try:
+            figure = build_wiring_figure(
+                name=structure.name,
+                bits=structure.bits,
+                num_sboxes=structure.num_sboxes,
+                permutation=structure.permutation,
+                round_inputs=display_inputs,
+                round_outputs=display_outputs,
+                round_active=display_active,
+                final_difference=final_difference,
+                final_label="Ciphertext" if final_difference is not None else None,
+                show_all_wires=show_all_wires,
+                show_inactive=show_inactive,
+                show_labels=show_labels,
+            )
+        except Exception as exc:
+            with chart_area.container():
+                st.error(str(exc))
+            figure = None
+        if figure is not None:
+            with chart_area.container():
+                st.plotly_chart(
+                    figure, use_container_width=True, key="three_d_chart"
+                )
+    else:
+        with chart_area.container():
+            st.info("Enter a non-zero input difference to see the cubes.")
+
+    with metrics_area.container():
+        metrics = st.columns(3)
+        metrics[0].metric("Active S-boxes", active_display)
+        metrics[1].metric(
+            "Rounds completed", f"{len(completed)}/{structure.rounds}"
+        )
+        if complete:
+            metrics[2].metric(
+                "Ciphertext Δ",
+                f"0x{_ciphertext_hex(state, structure)}",
+            )
+        else:
+            metrics[2].metric("Ciphertext Δ", "pending")
+        if complete:
+            st.metric(
+                "Total characteristic probability",
+                f"{float(total_probability):.3e}",
+            )
+            st.caption(
+                f"Exact: {total_probability.numerator}/"
+                f"{total_probability.denominator} · "
+                f"2^{log2_probability(total_probability):.2f}"
+            )
+        else:
+            st.metric(
+                "Partial probability (completed rounds)",
+                f"{float(total_probability):.3e}",
+            )
+            st.caption(
+                f"Exact: {total_probability.numerator}/"
+                f"{total_probability.denominator} · "
+                "complete the pending round to obtain the total."
+            )
+
+    # Per-round read-only values and probabilities.
+    if completed:
+        st.subheader("Computed round values")
+        input_rows = [
+            _bits_to_nibbles(item.state_in, structure) for item in completed
         ]
         st.dataframe(
             pd.DataFrame(
-                output_rows,
-                index=row_labels,
+                input_rows,
+                index=[f"R{item.round}" for item in completed],
                 columns=column_labels,
             ),
             use_container_width=True,
         )
-
-    st.subheader("Propagation per round")
-    rows = []
-    for item in result.round_data:
-        paths = []
-        for index in item.active_sboxes:
-            delta_in, delta_out = item.sbox_paths[index]
-            paths.append(
-                f"S{index}: {delta_in:0{width}X}→{delta_out:0{width}X}"
+        with st.expander("Round output differences (read-only)"):
+            output_rows = [
+                _bits_to_nibbles(item.state_out, structure)
+                for item in completed
+            ]
+            st.dataframe(
+                pd.DataFrame(
+                    output_rows,
+                    index=[f"R{item.round}" for item in completed],
+                    columns=column_labels,
+                ),
+                use_container_width=True,
             )
-        rows.append(
-            {
-                "round": item.round,
-                "active": item.active_count,
-                "S-boxes": ", ".join(str(index) for index in item.active_sboxes),
-                "paths": "; ".join(paths),
-            }
+
+        st.subheader("Chosen S-box paths and per-round probability")
+        rows = []
+        for item in completed:
+            path_text = "; ".join(
+                f"S{index}: {_value_hex(delta_in, structure.bits)}→"
+                f"{_value_hex(delta_out, structure.bits)}"
+                for index, (delta_in, delta_out) in zip(
+                    item.active_sboxes, item.paths
+                )
+            )
+            rows.append(
+                {
+                    "round": item.round,
+                    "active": len(item.active_sboxes),
+                    "paths": path_text,
+                    "probability": format_probability(item.probability),
+                    "log2": round(
+                        log2_probability(item.probability), 3
+                    ),
+                }
+            )
+        st.dataframe(
+            pd.DataFrame(rows),
+            use_container_width=True,
+            hide_index=True,
         )
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+        payload = {
+            "structure": {
+                "name": structure.name,
+                "bits": structure.bits,
+                "num_sboxes": structure.num_sboxes,
+                "permutation": list(structure.permutation),
+                "rounds": structure.rounds,
+                "sbox": structure.sbox.to_hex,
+            },
+            "input_difference": list(input_bits),
+            "input_difference_hex": _bits_to_hex(input_bits),
+            "complete": complete,
+            "active_sboxes": active_display,
+            "total_probability": {
+                "numerator": total_probability.numerator,
+                "denominator": total_probability.denominator,
+                "log2": (
+                    log2_probability(total_probability)
+                    if total_probability > 0
+                    else None
+                ),
+            },
+            "ciphertext_difference": (
+                list(state) if complete else None
+            ),
+            "ciphertext_hex": (
+                _ciphertext_hex(state, structure) if complete else None
+            ),
+            "pending_round": pending_round,
+            "rounds": [
+                {
+                    "round": item.round,
+                    "state_in": list(item.state_in),
+                    "state_out": list(item.state_out),
+                    "active_sboxes": list(item.active_sboxes),
+                    "paths": [list(path) for path in item.paths],
+                    "probability_numerator": item.probability.numerator,
+                    "probability_denominator": item.probability.denominator,
+                }
+                for item in completed
+            ],
+        }
+        downloads = st.columns(2)
+        if figure is not None:
+            html = figure.to_html(
+                include_plotlyjs="cdn", full_html=True
+            ).encode("utf-8")
+            with downloads[0]:
+                _download(
+                    "Download interactive 3D HTML",
+                    html,
+                    "spn_characteristic_3d.html",
+                    "text/html",
+                    "three_d_editor_html",
+                )
+        with downloads[1]:
+            _download(
+                "Download characteristic JSON",
+                json.dumps(payload, indent=2).encode("utf-8"),
+                "spn_characteristic.json",
+                "application/json",
+                "three_d_editor_json",
+            )
 
     with st.expander("Nasıl okunur?"):
         st.markdown(
             """
-            - Tek düzenlenebilir alan **R1 giriş farkıdır**; her S-box için
-              bir hex nibble gir (`0`–`F`).
-            - Her aktif S-box için seçilen kurala göre olası bir çıkış farkı
-              seçilir ve permütasyonla bir sonraki tura taşınır.
-            - Aktif S-box küpleri kırmızı, çıkış farkı bitlerinden gelen
-              kablolar kırmızıdır. Büyük küplerin alt yüzeyinden çıkan
-              kablolar hangi S-box'a ait olduğunu gösterir.
-            - R1 en üsttedir; turlar aşağı doğru ilerler ve en altta
-              ciphertext satırı bulunur.
-            - Tüm permütasyon kabloları ince gri olarak varsayılan açıktır;
-              aktif kırmızı yolu daha net görmek için istersen kapatabilirsin.
-            - Her 4-bit S-box'tan dört ayrı bit kablosu çıkar; küpün alt
-              yüzeyindeki konumları hangi S-box'a ait olduklarını gösterir.
+            - Tek düzenlenebilir fark **R1 giriş farkıdır**; S0 ilk S-box'tır.
+            - Her aktif S-box için DDT'deki olası output farkları combobox'ta
+              listelenir; `count` o farkı veren x sayısıdır ve
+              `p = count / 2^n` S-box yol olasılığıdır.
+            - Bir turdaki **tüm** output farklarını seçince sonraki tur
+              aktifleri oluşur; seçimler tamamlanmadan sonraki tura
+              geçilmez.
+            - 3D modelde aktif küpün **üstünde Δin**, **altında seçilen Δout**
+              yazar; seçim yapılmamışsa `Δout=?` görünür. Aynı S-box'ın
+              combobox'ı yan paneldedir.
+            - Toplam karakteristik olasılığı, seçilen tüm S-box yollarının
+              olasılıklarının çarpımıdır. Seçimler tamamlanmadan bu değer
+              "partial" olarak gösterilir.
             """
         )

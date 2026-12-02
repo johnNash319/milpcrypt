@@ -83,28 +83,38 @@ The local Streamlit app opens in your browser and provides tabs for:
 - **Differentials** — browse possible/impossible paths and export CSV/JSON
 - **Convex hull** — upload the previous TXT/CSV and compute facets
 - **Active S-boxes** — build the SPN LP model or solve it and inspect the characteristic
-- **3D editor** — input-difference-driven 3D characteristic with cube S-boxes and red propagation wires
+- **3D editor** — input-difference-driven characteristic with a DDT output-difference combobox per active S-box and total probability
 - **Thesis checks** — run the automated count/DDT comparison
 - **Tests** — run `pytest` and see the output
 - **Help** — a short in-app guide
 
 The 3D editor takes only the **round-1 input difference** (one hex nibble per
-S-box). It then picks one possible S-box output difference per active S-box
-using the selected rule and propagates the difference through every round.
-Intermediate differences are computed and read-only.
+S-box). Every active S-box then gets a **combobox** containing its possible
+output differences from the DDT, each labelled with its count and
+probability. Select one output difference per active S-box; when every
+selection in a round is made, the chosen output difference is permuted to
+the next round and the next set of active S-boxes/comboboxes appears.
+Intermediate differences are never edited directly; they are generated from
+your selections.
 
 Each round is a row of large, opaque, matte 3D S-box cubes with equal edge
-lengths, R1 at the top and the ciphertext row at the bottom. Active cubes and
-the wires leaving them are red. Every 4-bit S-box has four separate bit
-wires, starting at distinct positions on the cube's lower face and fanning
-out according to the permutation. Inactive wires are thin grey; active wires
-are thick red. The white background keeps the wiring readable. The model can
-be rotated/zoomed and downloaded as interactive HTML.
+lengths, R1 at the top and the ciphertext/next-state row at the bottom.
+Active cubes show **Δin above** and the selected **Δout below** (`Δout=?`
+while pending). Every 4-bit S-box has four separate bit wires, starting at
+distinct positions on the cube's lower face and fanning out according to the
+permutation. Inactive wires are thin grey; active wires are thick red. The
+white background keeps the wiring readable. The model can be rotated/zoomed
+and downloaded as interactive HTML.
 
-> An S-box input difference generally has several possible output
-> differences. The UI rule (most probable / lowest weight / first possible)
-> selects one possible path, so changing the rule changes the propagated
-> trail.
+The displayed characteristic probability is
+
+```text
+P = Π (DDT[Δin][Δout] / 2^n)
+```
+
+over the selected S-box paths. Partial probability is shown until all
+rounds are selected; the final total and ciphertext are shown when the
+characteristic is complete.
 
 The UI is bound to `127.0.0.1` and is only for your local machine. The first
 launch via `start_ui.bat` installs missing UI dependencies automatically.
@@ -315,9 +325,9 @@ milpcrypt/
 │   ├── report.py     # terminal tables, CSV/JSON/text export
 │   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
 │   ├── spn.py        # SPN MILP model, LP export, active-S-box solve
-│   ├── propagation.py # deterministic input-difference propagation
+│   ├── characteristic.py  # exact S-box/characteristic probability
 │   ├── three_d.py    # cube-based Plotly 3D wiring diagram
-│   ├── ui_3d_editor.py  # input-difference-driven 3D editor
+│   ├── ui_3d_editor.py  # manual DDT output-selection 3D editor
 │   ├── ui_app.py     # Streamlit graphical interface
 │   ├── thesis.py     # printed tables + automated consistency checks
 │   └── cli.py        # python -m milpcrypt
@@ -342,7 +352,7 @@ milpcrypt/
 - [x] Generic bit-permutation SPN MILP model, LP export, characteristic recovery
 - [x] PRESENT active-S-box bounds (5-round = 10, 10-round = 20, proven)
 - [x] Local graphical UI with one-click launcher
-- [x] Input-difference-driven 3D characteristic editor with cube S-boxes and red propagation wires
+- [x] Input-difference-driven 3D characteristic editor with per-S-box DDT output selection and total probability
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the **correct** DDTs, and verify every remaining impossible path is cut

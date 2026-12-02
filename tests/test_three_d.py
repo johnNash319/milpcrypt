@@ -62,7 +62,7 @@ def test_3d_wiring_figure():
     names = {trace.name for trace in figure.data}
     assert "active difference wires" in names
     assert "active S-box" in names
-    assert "ciphertext bits" in names
+    assert "Ciphertext" in names
     cube = next(trace for trace in figure.data if trace.name == "active S-box")
     assert cube.opacity == 1.0
     assert cube.lighting.specular == 0.0

@@ -1,13 +1,13 @@
-"""3D row-layer wiring diagram with real cube S-boxes.
+"""3D row-layer wiring diagram for manual SPN differential characteristics.
 
-Rounds are stacked from top (R1) to bottom (ciphertext), using one row of
-S-box cubes per round.  Active S-boxes and their outgoing bit-permutation
-wires are red; inactive cubes and the optional full wiring are light grey.
+Rounds are stacked from R1 at the top to the ciphertext/next-state row at the
+bottom.  S-boxes are opaque matte cubes; every 4-bit S-box has four bit
+wires.  Active cubes show ``Δin`` above and ``Δout`` below (``?`` while the
+user has not selected an output difference yet).
 """
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Sequence
 
 import plotly.graph_objects as go
@@ -177,58 +177,106 @@ def build_wiring_figure(
     bits: int,
     num_sboxes: int,
     permutation: Sequence[int],
-    round_outputs: Sequence[Sequence[int]],
-    round_inputs: Sequence[Sequence[int]] | None = None,
+    round_inputs: Sequence[Sequence[int]],
+    round_outputs: Sequence[Sequence[int] | None],
+    round_active: Sequence[Sequence[int]] | None = None,
+    final_difference: Sequence[int] | None = None,
+    final_label: str | None = "Ciphertext",
     show_all_wires: bool = True,
     show_inactive: bool = True,
     show_labels: bool = True,
 ) -> go.Figure:
-    """Build a top-to-bottom 3D wiring diagram with cube S-boxes."""
+    """Build a top-to-bottom wiring diagram.
+
+    ``round_outputs[r]`` may be ``None`` for the current, not-yet-decided
+    round.  Such a round shows active cubes with ``Δout = ?`` and no outgoing
+    wires.  ``final_difference`` is drawn as the bottom ciphertext/next-state
+    row when available.
+    """
     bits = int(bits)
     num_sboxes = int(num_sboxes)
     permutation = tuple(int(value) for value in permutation)
-    rounds = len(round_outputs)
-    if rounds < 1:
-        raise ValueError("at least one round is required")
     block_size = bits * num_sboxes
     if len(permutation) != block_size:
         raise ValueError("permutation length does not match the block size")
     if sorted(permutation) != list(range(block_size)):
         raise ValueError("permutation must be a bijection")
 
-    outputs = [tuple(int(bit) for bit in row) for row in round_outputs]
-    for row in outputs:
+    rounds = len(round_inputs)
+    if rounds < 1:
+        raise ValueError("at least one round is required")
+    if len(round_outputs) != rounds:
+        raise ValueError("round_outputs must have one entry per round")
+
+    inputs = [tuple(int(bit) for bit in row) for row in round_inputs]
+    for row in inputs:
         if len(row) != block_size:
-            raise ValueError("each round output must match the block size")
-        if any(bit not in (0, 1) for bit in row):
-            raise ValueError("round outputs must contain only 0 and 1")
+            raise ValueError("each round input must match the block size")
 
-    if round_inputs is not None:
-        inputs = [tuple(int(bit) for bit in row) for row in round_inputs]
-        if len(inputs) != rounds:
-            raise ValueError("round_inputs must have one row per round")
-        for row in inputs:
-            if len(row) != block_size:
-                raise ValueError("each round input must match the block size")
+    outputs: list[tuple[int, ...] | None] = []
+    for row in round_outputs:
+        if row is None:
+            outputs.append(None)
+        else:
+            vector = tuple(int(bit) for bit in row)
+            if len(vector) != block_size:
+                raise ValueError(
+                    "each known round output must match the block size"
+                )
+            outputs.append(vector)
+
+    if round_active is not None:
+        if len(round_active) != rounds:
+            raise ValueError("round_active must have one entry per round")
+        active_sets = [set(int(index) for index in row) for row in round_active]
     else:
-        inputs = [None] * rounds
+        active_sets = []
+        for index, output in enumerate(outputs):
+            if output is None:
+                active_sets.append(
+                    {
+                        sbox_index
+                        for sbox_index in range(num_sboxes)
+                        if any(
+                            inputs[index][
+                                sbox_index * bits : (sbox_index + 1) * bits
+                            ]
+                        )
+                    }
+                )
+            else:
+                active_sets.append(
+                    {
+                        sbox_index
+                        for sbox_index in range(num_sboxes)
+                        if any(
+                            output[
+                                sbox_index * bits : (sbox_index + 1) * bits
+                            ]
+                        )
+                    }
+                )
 
-    ciphertext = [0] * block_size
-    for source in range(block_size):
-        ciphertext[permutation[source]] = outputs[-1][source]
+    if final_difference is not None:
+        final_bits = tuple(int(bit) for bit in final_difference)
+        if len(final_bits) != block_size:
+            raise ValueError("final difference must match the block size")
+    else:
+        final_bits = None
+    has_final = final_bits is not None and final_label is not None
 
     z_step = 2.35
     cube_size = 0.74
     bit_spacing = 0.16
+    label_y = -0.62
 
     def x_center(sbox_index: int) -> float:
         return sbox_index - (num_sboxes - 1) / 2
 
     def row_z(round_number: int) -> float:
-        # R1 is at the top; later rounds and ciphertext go downward.
         return (rounds - round_number + 1) * z_step
 
-    cipher_z = 0.0
+    final_z = 0.0
 
     def bit_offset(bit_index: int) -> float:
         return (bit_index - (bits - 1) / 2) * bit_spacing
@@ -249,18 +297,17 @@ def build_wiring_figure(
             row_z(round_number) + cube_size / 2 + 0.01,
         )
 
-    def cipher_port(bit_index: int):
+    def final_port(bit_index: int):
         return (
             x_center(bit_index // bits) + bit_offset(bit_index % bits),
             -0.02,
-            cipher_z + 0.03,
+            final_z + 0.03,
         )
 
     figure = go.Figure()
     x_min = x_center(0) - 0.48
     x_max = x_center(num_sboxes - 1) + 0.48
 
-    # Round guide lines.
     guide_x: list[float | None] = []
     guide_y: list[float | None] = []
     guide_z: list[float | None] = []
@@ -269,9 +316,10 @@ def build_wiring_figure(
         guide_x.extend([x_min, x_max, None])
         guide_y.extend([0.0, 0.0, None])
         guide_z.extend([z, z, None])
-    guide_x.extend([x_min, x_max, None])
-    guide_y.extend([0.0, 0.0, None])
-    guide_z.extend([cipher_z, cipher_z, None])
+    if has_final:
+        guide_x.extend([x_min, x_max, None])
+        guide_y.extend([0.0, 0.0, None])
+        guide_z.extend([final_z, final_z, None])
     figure.add_trace(
         go.Scatter3d(
             x=guide_x,
@@ -295,6 +343,8 @@ def build_wiring_figure(
     active_ports: list[tuple[float, float, float]] = []
 
     for round_number, output in enumerate(outputs, 1):
+        if output is None:
+            continue
         for source_bit in range(block_size):
             source_sbox = source_bit // bits
             source_bit_in_sbox = source_bit % bits
@@ -310,8 +360,10 @@ def build_wiring_figure(
                     destination_sbox,
                     destination_bit_in_sbox,
                 )
+            elif has_final:
+                end = final_port(destination_bit)
             else:
-                end = cipher_port(destination_bit)
+                continue
 
             segment = (*start, *end)
             if show_all_wires:
@@ -371,50 +423,74 @@ def build_wiring_figure(
 
     active_centers: list[tuple[float, float, float]] = []
     inactive_centers: list[tuple[float, float, float]] = []
-    active_labels: list[str] = []
-    inactive_labels: list[str] = []
+    active_sbox_labels: list[str] = []
+    inactive_sbox_labels: list[str] = []
+    active_sbox_positions: list[tuple[float, float, float]] = []
+    inactive_sbox_positions: list[tuple[float, float, float]] = []
+    delta_in_labels: list[str] = []
+    delta_in_positions: list[tuple[float, float, float]] = []
+    delta_out_labels: list[str] = []
+    delta_out_positions: list[tuple[float, float, float]] = []
     active_hover: list[str] = []
     inactive_hover: list[str] = []
-    active_label_positions: list[tuple[float, float, float]] = []
-    inactive_label_positions: list[tuple[float, float, float]] = []
 
-    for round_number, output in enumerate(outputs, 1):
-        input_row = inputs[round_number - 1]
+    for round_number, (input_row, output) in enumerate(
+        zip(inputs, outputs), 1
+    ):
         for sbox_index in range(num_sboxes):
             offset = sbox_index * bits
-            delta_out = _bits_to_int(output[offset : offset + bits])
-            delta_in = (
-                _bits_to_int(input_row[offset : offset + bits])
-                if input_row is not None
-                else None
-            )
-            active = delta_out != 0
+            delta_in = _bits_to_int(input_row[offset : offset + bits])
+            active = sbox_index in active_sets[round_number - 1]
             center = (x_center(sbox_index), 0.0, row_z(round_number))
-            label_position = (
+            front_label_position = (
                 x_center(sbox_index),
-                -0.62,
-                row_z(round_number) + cube_size / 2 + 0.22,
+                -cube_size / 2 - 0.06,
+                row_z(round_number),
             )
-            label = f"S{sbox_index}"
             hover_lines = [
                 f"Round {round_number}",
                 f"S-box {sbox_index}",
+                f"Δin = {_hex(delta_in, bits)}",
             ]
-            if delta_in is not None:
-                hover_lines.append(f"Δin = {_hex(delta_in, bits)}")
-            hover_lines.append(f"Δout = {_hex(delta_out, bits)}")
+            if output is not None:
+                delta_out = _bits_to_int(output[offset : offset + bits])
+                hover_lines.append(f"Δout = {_hex(delta_out, bits)}")
+            else:
+                delta_out = None
+                hover_lines.append("Δout = ?")
             hover_lines.append("active" if active else "passive")
             hover = "<br>".join(hover_lines)
+
             if active:
                 active_centers.append(center)
-                active_labels.append(label)
+                active_sbox_labels.append(f"S{sbox_index}")
+                active_sbox_positions.append(front_label_position)
                 active_hover.append(hover)
-                active_label_positions.append(label_position)
+                delta_in_labels.append(f"Δin={_hex(delta_in, bits)}")
+                delta_in_positions.append(
+                    (
+                        x_center(sbox_index),
+                        label_y,
+                        row_z(round_number) + cube_size / 2 + 0.22,
+                    )
+                )
+                if delta_out is None:
+                    out_text = "Δout=?"
+                else:
+                    out_text = f"Δout={_hex(delta_out, bits)}"
+                delta_out_labels.append(out_text)
+                delta_out_positions.append(
+                    (
+                        x_center(sbox_index),
+                        label_y,
+                        row_z(round_number) - cube_size / 2 - 0.22,
+                    )
+                )
             else:
                 inactive_centers.append(center)
-                inactive_labels.append(label)
+                inactive_sbox_labels.append(f"S{sbox_index}")
+                inactive_sbox_positions.append(front_label_position)
                 inactive_hover.append(hover)
-                inactive_label_positions.append(label_position)
 
     active_mesh = _cube_mesh(
         active_centers, cube_size, "#d90429", "active S-box"
@@ -442,29 +518,29 @@ def build_wiring_figure(
             )
 
     if show_labels:
-        if active_label_positions:
+        if active_sbox_positions:
             figure.add_trace(
                 go.Scatter3d(
-                    x=[point[0] for point in active_label_positions],
-                    y=[point[1] for point in active_label_positions],
-                    z=[point[2] for point in active_label_positions],
+                    x=[point[0] for point in active_sbox_positions],
+                    y=[point[1] for point in active_sbox_positions],
+                    z=[point[2] for point in active_sbox_positions],
                     mode="text",
-                    text=active_labels,
-                    textfont=dict(color="#a8071a", size=10),
+                    text=active_sbox_labels,
+                    textfont=dict(color="#ffffff", size=9),
                     hovertext=active_hover,
                     hoverinfo="text",
                     name="active S-box labels",
                     showlegend=False,
                 )
             )
-        if show_inactive and inactive_label_positions:
+        if show_inactive and inactive_sbox_positions:
             figure.add_trace(
                 go.Scatter3d(
-                    x=[point[0] for point in inactive_label_positions],
-                    y=[point[1] for point in inactive_label_positions],
-                    z=[point[2] for point in inactive_label_positions],
+                    x=[point[0] for point in inactive_sbox_positions],
+                    y=[point[1] for point in inactive_sbox_positions],
+                    z=[point[2] for point in inactive_sbox_positions],
                     mode="text",
-                    text=inactive_labels,
+                    text=inactive_sbox_labels,
                     textfont=dict(color="#495057", size=9),
                     hovertext=inactive_hover,
                     hoverinfo="text",
@@ -472,81 +548,90 @@ def build_wiring_figure(
                     showlegend=False,
                 )
             )
-    else:
-        # Invisible hit points so the cubes can still be inspected.
-        if active_centers:
+        if delta_in_positions:
             figure.add_trace(
                 go.Scatter3d(
-                    x=[point[0] for point in active_centers],
-                    y=[point[1] for point in active_centers],
-                    z=[point[2] for point in active_centers],
-                    mode="markers",
-                    marker=dict(color="#d90429", size=1, opacity=0.01),
-                    hovertext=active_hover,
-                    hoverinfo="text",
+                    x=[point[0] for point in delta_in_positions],
+                    y=[point[1] for point in delta_in_positions],
+                    z=[point[2] for point in delta_in_positions],
+                    mode="text",
+                    text=delta_in_labels,
+                    textfont=dict(color="#a8071a", size=9),
+                    hoverinfo="skip",
+                    name="Δin labels",
+                    showlegend=False,
+                )
+            )
+        if delta_out_positions:
+            figure.add_trace(
+                go.Scatter3d(
+                    x=[point[0] for point in delta_out_positions],
+                    y=[point[1] for point in delta_out_positions],
+                    z=[point[2] for point in delta_out_positions],
+                    mode="text",
+                    text=delta_out_labels,
+                    textfont=dict(color="#a8071a", size=9),
+                    hoverinfo="skip",
+                    name="Δout labels",
                     showlegend=False,
                 )
             )
 
-    # Ciphertext bit row.
-    cipher_x: list[float] = []
-    cipher_y: list[float] = []
-    cipher_zs: list[float] = []
-    cipher_colors: list[str] = []
-    cipher_sizes: list[int] = []
-    cipher_hover: list[str] = []
-    for bit_index in range(block_size):
-        x, y, z = cipher_port(bit_index)
-        active = ciphertext[bit_index] == 1
-        cipher_x.append(x)
-        cipher_y.append(y)
-        cipher_zs.append(z)
-        cipher_colors.append("#d90429" if active else "#adb5bd")
-        cipher_sizes.append(5 if active else 2.5)
-        cipher_hover.append(
-            f"Ciphertext bit {bit_index}<br>Δ = {int(active)}"
+    if has_final:
+        cipher_x: list[float] = []
+        cipher_y: list[float] = []
+        cipher_z: list[float] = []
+        cipher_color: list[str] = []
+        cipher_size: list[int] = []
+        cipher_hover: list[str] = []
+        for bit_index in range(block_size):
+            x, y, z = final_port(bit_index)
+            active = bool(final_bits[bit_index])
+            cipher_x.append(x)
+            cipher_y.append(y)
+            cipher_z.append(z)
+            cipher_color.append("#d90429" if active else "#adb5bd")
+            cipher_size.append(5 if active else 2.5)
+            cipher_hover.append(
+                f"{final_label} bit {bit_index}<br>Δ = {int(active)}"
+            )
+        figure.add_trace(
+            go.Scatter3d(
+                x=cipher_x,
+                y=cipher_y,
+                z=cipher_z,
+                mode="markers",
+                marker=dict(
+                    color=cipher_color,
+                    size=cipher_size,
+                    symbol="circle",
+                ),
+                hovertext=cipher_hover,
+                hoverinfo="text",
+                name=final_label,
+            )
         )
-    figure.add_trace(
-        go.Scatter3d(
-            x=cipher_x,
-            y=cipher_y,
-            z=cipher_zs,
-            mode="markers",
-            marker=dict(
-                color=cipher_colors,
-                size=cipher_sizes,
-                symbol="circle",
-            ),
-            hovertext=cipher_hover,
-            hoverinfo="text",
-            name="ciphertext bits",
+        figure.add_trace(
+            go.Scatter3d(
+                x=[x_min - 1.15],
+                y=[0.0],
+                z=[final_z],
+                mode="text",
+                text=[final_label],
+                textfont=dict(color="#495057", size=11),
+                hoverinfo="skip",
+                showlegend=False,
+            )
         )
-    )
-    figure.add_trace(
-        go.Scatter3d(
-            x=[x_min - 1.15],
-            y=[0.0],
-            z=[cipher_z],
-            mode="text",
-            text=["Ciphertext"],
-            textfont=dict(color="#495057", size=11),
-            hoverinfo="skip",
-            showlegend=False,
-        )
-    )
 
-    active_total = sum(
-        1
-        for output in outputs
-        for sbox_index in range(num_sboxes)
-        if any(output[sbox_index * bits : (sbox_index + 1) * bits])
-    )
-
+    active_total = sum(len(row) for row in active_sets)
     z_ticks = [
         row_z(round_number) for round_number in range(1, rounds + 1)
-    ] + [cipher_z]
+    ]
     z_labels = [f"R{round_number}" for round_number in range(1, rounds + 1)]
-    z_labels.append("Ciphertext")
+    if has_final:
+        z_ticks.append(final_z)
+        z_labels.append(final_label)
 
     figure.update_layout(
         template="plotly_white",
@@ -557,7 +642,7 @@ def build_wiring_figure(
         font=dict(color="#212529"),
         title=dict(
             text=(
-                f"{name} · {rounds} rounds · "
+                f"{name} · {rounds} displayed round(s) · "
                 f"{active_total} active S-boxes"
             ),
             x=0.5,
@@ -611,13 +696,19 @@ def build_characteristic_figure(
     show_labels: bool = True,
 ) -> go.Figure:
     """Build the cube wiring figure from a solved characteristic."""
+    active = [
+        tuple(item.active_sboxes) for item in solution.round_data
+    ]
     return build_wiring_figure(
         name=solution.spn_name,
         bits=solution.bits,
         num_sboxes=solution.num_sboxes,
         permutation=solution.permutation,
-        round_outputs=[item.state_out for item in solution.round_data],
         round_inputs=[item.state_in for item in solution.round_data],
+        round_outputs=[item.state_out for item in solution.round_data],
+        round_active=active,
+        final_difference=solution.ciphertext_difference,
+        final_label="Ciphertext",
         show_all_wires=show_all_wires,
         show_inactive=show_inactive,
         show_labels=show_labels,

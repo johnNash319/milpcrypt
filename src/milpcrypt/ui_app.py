@@ -950,10 +950,12 @@ def render_help_tab() -> None:
         characteristic.
 
         **4. 3D editor.** Enter only the round-1 S-box input difference.
-        A selected S-box output rule propagates the difference through every
-        round; intermediate values are read-only. Active S-boxes are red
-        cubes and the wires leaving them are red. R1 is at the top and the
-        ciphertext row is at the bottom. The background is white for clarity.
+        Every active S-box then gets a combobox listing its possible DDT
+        output differences with counts/probabilities. Select one per active
+        S-box; when a round is complete the next round is generated. Active
+        cubes show Δin above and the chosen Δout below. The total
+        characteristic probability is the product of the chosen path
+        probabilities. R1 is at the top and the background is white.
 
         **5. Thesis checks.** Run the automated count/DDT comparison.
 

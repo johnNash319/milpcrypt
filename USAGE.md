@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
 **Last updated:** 2026-12-02
-**Version:** 0.9.2
+**Version:** 0.10.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -565,36 +565,43 @@ Tabs:
 - **Differentials** — browse/filter paths and export CSV/JSON
 - **Convex hull** — upload a differential TXT/CSV and compute facets
 - **Active S-boxes** — build/download the LP model, solve, inspect the characteristic
-- **3D editor** — input-difference-driven 3D characteristic with cube S-boxes and red propagation wires
+- **3D editor** — input-difference-driven characteristic with a DDT output combobox per active S-box and total probability
 - **Thesis checks** — run the count/DDT consistency checks
 - **Tests** — run `pytest` inside the app
 - **Help** — in-app guide
 
-The **3D editor** tab takes a single editable input:
+The **3D editor** tab works as follows:
 
 - Enter the **round-1 S-box input difference**, one hex nibble per S-box
-  (`0`–`F`). This is the only editable difference.
-- Pick an S-box output rule: **most probable** (DDT maximum), **lowest output
-  weight**, or **first possible output**.
-- Every active S-box gets one possible output difference from that rule;
-  the difference is permuted to the next round and propagated to the last
-  round automatically. All intermediate values are read-only.
-- R1 is at the **top**; later rounds go downward and the final **Ciphertext**
-  row is at the bottom.
-- S-boxes are rendered as **large, opaque, matte 3D cubes with equal edge
-  lengths**. Active cubes and the wires leaving them are **red**; every
-  4-bit S-box has four bit wires starting at distinct positions on the
-  cube's lower face and fanning out according to the permutation.
-- Inactive permutation wires are **thin grey** and shown by default; the
-  active path is thick red. You can toggle the full wiring off for a cleaner
-  view.
-- The background is **white**.
-- Rotate with the mouse, scroll to zoom, hover a cube for Δin/Δout, and
-  download the interactive 3D HTML or propagated characteristic JSON.
+  (`0`-`F`). This is the only editable difference.
+- Every active S-box gets its own **combobox** listing the possible output
+  differences from its DDT, with `count` and `p = count / 2^n`.
+- Choose one output difference per active S-box. When **all** active S-boxes
+  in a round have a selection, the chosen outputs are permuted and the next
+  round's active S-boxes/comboboxes appear. Intermediate differences are
+  read-only and are never typed in manually.
+- The 3D model shows **Δin above** and the selected **Δout below** each
+  active cube (`Δout=?` while pending). The matching combobox is in the
+  selection panel.
+- R1 is at the **top**; later rounds go downward. The final Ciphertext row
+  appears only when all rounds are complete.
+- S-boxes are **large, opaque, matte cubes with equal edge lengths**; every
+  4-bit S-box has four bit wires starting at distinct positions on its lower
+  face. Inactive wires are thin grey; active wires are thick red.
+- The total characteristic probability is
 
-> An S-box input difference usually has several possible output differences.
-> The selected rule chooses one possible path; changing the rule can change
-> the active pattern.
+  ```text
+  P = Π (DDT[Δin][Δout] / 2^n)
+  ```
+
+  over all selected S-box paths. A partial probability is shown until every
+  round is selected.
+- Rotate with the mouse, scroll to zoom, hover a cube for details, and
+  download the interactive 3D HTML or characteristic JSON.
+
+> S-box input/output differences are **not unique**. The combobox shows the
+> actual DDT possibilities; the trail and probability change with your
+> choices.
 
 Every long action has a spinner; results are downloadable. The launcher
 `start_ui.bat` installs the UI dependencies on first use if Streamlit is
@@ -776,9 +783,10 @@ Or double-click `start_ui.bat`. Use the sidebar to choose a preset/custom
 S-box, then work through the tabs. All generated reports, hull facets, LP
 models, solution JSON files, propagated-characteristic JSON, and the
 interactive 3D HTML have download buttons, so no terminal redirection is
-needed. In the 3D editor, enter only the round-1 input difference; the
-selected S-box-output rule propagates it through every round and updates the
-cubes, red wires, read-only intermediate differences, and ciphertext
+needed. In the 3D editor, enter only the round-1 input difference, then pick
+one DDT output difference from the combobox of every active S-box; completing
+a round generates the next one. The cubes, Δin/Δout labels, red wires,
+intermediate differences, and total characteristic probability update
 automatically. The UI is local to `127.0.0.1`.
 
 ---
@@ -1570,7 +1578,7 @@ a generic bit-permutation SPN MILP model with PRESENT bounds, and a local UI**.
 - [x] Active-S-box minimization and characteristic recovery
 - [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
 - [x] Local Streamlit UI with one-click launcher
-- [x] Input-difference-driven 3D characteristic editor with cube S-boxes and red propagation wires
+- [x] Input-difference-driven 3D characteristic editor with per-S-box DDT output selection and total probability
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the correct DDTs and verify every remaining impossible path is cut
@@ -1586,6 +1594,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.10.0 | Replaced automatic output selection with per-active-S-box DDT comboboxes, round-by-round manual selection, Δin/Δout cube labels, and exact total characteristic probability |
 | 2026-12-02 | 0.9.2 | Made S-box cubes fully opaque and matte (no transparency or specular reflection) so lower red cubes do not tint upper cubes |
 | 2026-12-02 | 0.9.1 | Fixed cube aspect ratio (equal edges), made all inactive permutation wires thin grey by default, and clarified the four bit wires per 4-bit S-box |
 | 2026-12-02 | 0.9.0 | Rebuilt the 3D editor around a single input difference with automatic S-box-output propagation, large cube S-boxes, white background, R1-at-top layout, and red bit wires originating from cube faces; test suite now 76 tests |
