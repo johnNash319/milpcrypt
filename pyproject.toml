@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "milpcrypt"
-version = "0.3.0"
+version = "0.4.0"
 description = "MILP cryptanalysis toolkit: S-box differential paths and active S-box bounds"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,7 +13,7 @@ keywords = ["cryptanalysis", "MILP", "S-box", "differential", "block cipher"]
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "scipy>=1.13"]
 milp = ["gurobipy>=12"]
 hull = ["scipy>=1.13"]
 

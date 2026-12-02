@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
-**Last updated:** 2026-11-23  
-**Version:** 0.3.0  
+**Last updated:** 2026-12-02  
+**Version:** 0.4.0  
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -37,7 +37,8 @@ project overview, thesis context, and the PRESENT DDT validation finding, see
 - Python **3.10 or newer** (tested on Python 3.14)
 - Git
 - The core extraction code uses **only the Python standard library**
-- Optional for future stages: `gurobipy` (MILP reduction), `scipy` (convex hull)
+- Convex hull: `scipy` (+ NumPy)
+- MILP stages (roadmap): `gurobipy`
 
 ### Clone and install
 
@@ -50,7 +51,8 @@ cd milpcrypt
 python -m pip install -e ".[dev]"
 ```
 
-The editable install makes `milpcrypt` importable and installs `pytest`.
+The editable install makes `milpcrypt` importable and installs `pytest`
+and the convex-hull dependencies (`numpy`, `scipy`).
 The console script `milpcrypt` may not be on `PATH` on Windows, so the
 documentation uses the portable form:
 
@@ -64,11 +66,11 @@ or invoke the installed `milpcrypt.exe` directly.
 ### Optional extras
 
 ```powershell
+# Convex-hull support without the development tools
+python -m pip install -e ".[hull]"
+
 # For the future Gurobi-based MILP reduction stages
 python -m pip install -e ".[milp]"
-
-# For the future convex-hull stages
-python -m pip install -e ".[hull]"
 ```
 
 ### Verify the installation
@@ -79,7 +81,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 49 tests and should pass on a clean checkout.
+The test suite currently has 61 tests and should pass on a clean checkout.
 
 ---
 
@@ -364,6 +366,76 @@ and the next `n` bits are the output difference. For a 4-bit S-box,
 thesis's `2^n × 2^n` counting convention (97 for PRESENT). With
 `--skip-zero-path`, the possible section has 96 entries for PRESENT.
 
+### 3.7 `hull`
+
+Compute the exact integer facet inequalities of the convex hull of a
+differential set read from the CSV/TXT output of the previous commands.
+
+```powershell
+# TXT report -> text hull report
+python -m milpcrypt hull results/present_differentials.txt `
+  -o results/present_hull.txt
+
+# Also export machine-readable facets
+python -m milpcrypt hull results/present_differentials.txt `
+  -o results/present_hull.txt `
+  --json results/present_hull.json `
+  --csv results/present_hull.csv
+
+# CSV from differentials --kind all
+python -m milpcrypt differentials present --kind all `
+  --csv results/present_all.csv
+python -m milpcrypt hull results/present_all.csv -o results/present_hull.txt
+```
+
+Options:
+
+| Option | Meaning |
+| --- | --- |
+| `INPUT` | TXT report or differentials CSV |
+| `--set {possibles,impossibles,all}` | Which parsed set to hull (default: `possibles`) |
+| `--bits N` | S-box width when the CSV has no `*_bin` columns |
+| `--output PATH`, `-o PATH` | Write the text hull report |
+| `--json PATH` | Write facets and cut indices as JSON |
+| `--csv PATH` | Write facet coefficients as CSV |
+| `--limit N` | Terminal inequalities to show; `0` means all (default: 20) |
+
+If no output option is given, the command prints the summary and the first
+`--limit` inequalities. Each facet is an integer inequality
+
+```text
+a0*x0 + ... + a{2n-1}*x{2n-1} + b >= 0
+```
+
+where `x0..x{n-1}` are the input difference bits and `x{n}..x{2n-1}` are the
+output difference bits, in the same order as the bit-vector report. `cuts`
+is the number of test points (normally the impossible paths) that violate
+the inequality.
+
+The verified facet counts on the built-in S-boxes are:
+
+| S-box | Possible points | Facets | Cutting facets | Uncovered impossible paths |
+| --- | ---: | ---: | ---: | ---: |
+| PRESENT | 97 | 327 | 311 | 0 |
+| PRINCE | 106 | 300 | 284 | 0 |
+| KLEIN | 106 | 311 | 295 | 0 |
+
+Each hull has exactly 16 non-cutting facets: the coordinate bounds
+`x_i >= 0` and `x_i <= 1`. They cannot cut any 0/1 impossible path.
+
+> **Use the default report.** The thesis hull includes the `(0,0)` path.
+> Omitting it with `report --skip-zero-path` changes the polytope; for
+> PRESENT it produces 233 facets instead of 327.
+
+> For cut statistics, the input must contain both sets: the TXT report, or a
+> CSV produced with `differentials --kind all`. If only one set is present,
+> the hull is still computed, but `cuts` will be zero because there is no
+> test set.
+
+Hull enumeration is intended for small S-boxes (the thesis's 4-bit S-boxes).
+Qhull and the exact facet reconstruction grow quickly with the dimension
+`2n` and the number of points.
+
 ---
 
 ## 4. Common workflows
@@ -476,6 +548,33 @@ from milpcrypt import get_preset, write_differential_report
 write_differential_report(
     "results/present_differentials.txt", get_preset("present")
 )
+```
+
+### 4.8 Compute the convex hull of the possible paths
+
+```powershell
+python -m milpcrypt hull results/present_differentials.txt `
+  -o results/present_hull.txt `
+  --json results/present_hull.json `
+  --csv results/present_hull.csv
+```
+
+The text report lists the summary and all facet inequalities; the JSON keeps
+the full cut incidence data, and the CSV has one row per facet. See
+[section 3.7](#37-hull) for options and verified counts.
+
+The same result can be produced from Python:
+
+```python
+from milpcrypt.hull import compute_convex_hull_from_file
+
+result = compute_convex_hull_from_file(
+    "results/present_differentials.txt",
+    set_kind="possibles",
+)
+
+print(result.num_inequalities)          # 327
+print(result.num_cutting_inequalities)  # 311
 ```
 
 ---
@@ -655,6 +754,81 @@ sbox = resolve_sbox("my_sbox.txt")    # file
 
 `resolve_sbox` raises `ValueError` for an unknown preset or invalid table.
 
+### 5.8 Convex hull from a differential file
+
+The hull API lives in `milpcrypt.hull` and requires `numpy` and `scipy`
+(installed by the `dev` or `hull` extra).
+
+```python
+from milpcrypt.hull import (
+    compute_convex_hull,
+    compute_convex_hull_from_file,
+    read_differential_file,
+    write_hull_report,
+    write_hull_csv,
+    write_hull_json,
+)
+
+# File-based API: reads the same TXT/CSV produced by the previous commands
+data = read_differential_file(
+    "results/present_differentials.txt"
+)
+print(data.bits)              # 4
+print(len(data.possibles))    # 97
+print(len(data.impossibles))  # 159
+
+result = data.convex_hull(set_kind="possibles")
+
+# Equivalent convenience function
+result = compute_convex_hull_from_file(
+    "results/present_differentials.txt",
+    set_kind="possibles",
+)
+
+# Raw-vector API (first n bits input, next n bits output)
+# hull_points and impossible_points are sequences of 0/1 vectors of length 2n
+result = compute_convex_hull(
+    hull_points,
+    test_points=impossible_points,
+    bits=4,
+)
+
+write_hull_report("results/present_hull.txt", result)
+write_hull_json("results/present_hull.json", result)
+write_hull_csv("results/present_hull.csv", result)
+```
+
+`set_kind` is one of `"possibles"` (default), `"impossibles"`, or `"all"`.
+For the thesis workflow, `"possibles"` is the relevant choice; the
+impossible paths are then used as the test set for cut statistics.
+
+`ConvexHullResult` fields and properties:
+
+| Member | Meaning |
+| --- | --- |
+| `bits` | S-box bit width `n` |
+| `dimension` | `2n` |
+| `hull_points` / `test_points` | Input bit vectors used for the hull and the cut tests |
+| `num_points` / `num_test_points` | Counts |
+| `raw_facet_count` | Qhull's triangulated facet count |
+| `num_inequalities` | Unique merged facets |
+| `num_cutting_inequalities` | Facets that cut at least one test point |
+| `uncovered_test_point_indices` | Test points not cut by any facet (should be empty for the thesis sets) |
+| `inequalities` | Tuple of `HullInequality` |
+
+`HullInequality` fields/methods:
+
+| Member | Meaning |
+| --- | --- |
+| `coefficients` | Integer coefficients `a0..a{2n-1}` |
+| `constant` | Integer constant `b` |
+| `evaluate(vector)` | Exact `a.x + b` value |
+| `expression()` | Human-readable `a.x + b >= 0` |
+| `eliminated` | Indices of test points with `a.x + b < 0` |
+| `num_eliminated` | Length of `eliminated` |
+
+The inequality orientation is always `a.x + b >= 0` for hull points.
+
 ---
 
 ## 6. File formats
@@ -757,6 +931,43 @@ difference. Example for a 4-bit S-box:
 The possible section includes `(0,0)` by default; use
 `include_zero_path=False` in Python or `--skip-zero-path` on the CLI to
 omit it.
+
+### 6.5 Hull outputs
+
+The text hull report contains the summary followed by one line per facet:
+
+```text
+#1: a=(-4, 1, 1, 2, 3, 2, 3, 1), b=0, cuts=18
+```
+
+Each line means:
+
+```text
+a0*x0 + ... + a{2n-1}*x{2n-1} + b >= 0
+```
+
+The facet CSV header is:
+
+```text
+facet_id,a0,...,a{2n-1},constant,num_cuts,cut_indices
+```
+
+`cut_indices` is a semicolon-separated list of indices into the deduplicated
+test-point set (the `test_points` array in JSON). Those are the test points
+with `a.x + b < 0`.
+
+The hull JSON contains:
+
+- source path, selected set, `bits`, `dimension`
+- hull/test point counts
+- `raw_facet_count` (Qhull triangulated facets)
+- `num_inequalities` and `num_cutting_inequalities`
+- `uncovered_test_point_indices`
+- `test_points` (so cut indices are self-contained)
+- `inequalities` with coefficients, constant, cut indices, and a readable
+  `expression`
+
+All hull coefficients are exact integers, normalized by their common gcd.
 
 ---
 
@@ -899,7 +1110,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 49 tests.
+Current suite: 61 tests.
 
 ### Add a new S-box preset
 
@@ -959,14 +1170,15 @@ git push
 
 ## 11. Roadmap
 
-Current milestone: **S-box differential extraction and thesis validation**.
+Current milestone: **S-box differential extraction, bit-vector reports, and
+exact convex-hull facets**.
 
 - [x] Arbitrary S-box input, DDT, possible/impossible paths
 - [x] Differential branch number and thesis impossible-path classification
 - [x] CSV/JSON export of all differential paths
 - [x] Bit-vector text report of all possible and impossible differential paths
+- [x] Exact integer convex hull of possible paths → inequality set `Hset`
 - [x] Automated thesis-table and count validation
-- [ ] Convex hull of possible paths → inequality set `Hset`
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Sasaki et al. MILP reduction with Gurobi
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
@@ -983,6 +1195,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.4.0 | Added exact integer convex-hull computation from differential CSV/TXT files, with text/CSV/JSON outputs and cut statistics; test suite now 61 tests |
 | 2026-11-23 | 0.3.0 | Changed the report lines to `2n`-bit vectors (input bits followed by output bits) |
 | 2026-11-23 | 0.2.0 | Added `report` CLI command and `write_differential_report` API for the Possibles/Impossibles text file; test suite now 49 tests |
 | 2026-11-23 | 0.1.0 | Initial usage guide for S-box extraction, CLI, API, exports, and thesis validation |

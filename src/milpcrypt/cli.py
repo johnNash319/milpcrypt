@@ -132,6 +132,52 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.set_defaults(handler=_cmd_report)
 
+    hull = subparsers.add_parser(
+        "hull",
+        help="compute convex-hull facets from a differential CSV/TXT file",
+    )
+    hull.add_argument(
+        "input",
+        help=(
+            "CSV or TXT output from 'differentials' or 'report'"
+        ),
+    )
+    hull.add_argument(
+        "--set",
+        dest="set_kind",
+        choices=("possibles", "impossibles", "all"),
+        default="possibles",
+        help="which parsed set to hull (default: possibles)",
+    )
+    hull.add_argument(
+        "--bits",
+        type=int,
+        help="S-box bit width when the input lacks binary columns",
+    )
+    hull.add_argument(
+        "--output",
+        "-o",
+        metavar="PATH",
+        help="write the text hull report",
+    )
+    hull.add_argument(
+        "--json",
+        metavar="PATH",
+        help="write full facet data as JSON",
+    )
+    hull.add_argument(
+        "--csv",
+        metavar="PATH",
+        help="write facet coefficients as CSV",
+    )
+    hull.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="terminal inequalities to show; 0 means all (default: 20)",
+    )
+    hull.set_defaults(handler=_cmd_hull)
+
     thesis = subparsers.add_parser(
         "thesis-check",
         help="compare computed values with the numbers printed in the thesis",
@@ -293,6 +339,50 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_hull(args: argparse.Namespace) -> int:
+    if args.limit < 0:
+        raise ValueError("--limit must be nonnegative")
+
+    try:
+        from .hull import (
+            compute_convex_hull_from_file,
+            format_hull_inequalities,
+            format_hull_summary,
+            write_hull_csv,
+            write_hull_json,
+            write_hull_report,
+        )
+    except ImportError as exc:
+        raise RuntimeError(
+            "convex-hull support requires scipy; install with "
+            'python -m pip install -e ".[hull]"'
+        ) from exc
+
+    result = compute_convex_hull_from_file(
+        args.input,
+        set_kind=args.set_kind,
+        bits=args.bits,
+    )
+    print(format_hull_summary(result))
+
+    exports: list[str] = []
+    if args.output:
+        exports.append(str(write_hull_report(args.output, result)))
+    if args.json:
+        exports.append(str(write_hull_json(args.json, result)))
+    if args.csv:
+        exports.append(str(write_hull_csv(args.csv, result)))
+
+    if exports:
+        print("Wrote: " + ", ".join(exports))
+        return 0
+
+    print("")
+    limit = None if args.limit == 0 else args.limit
+    print(format_hull_inequalities(result, limit=limit))
+    return 0
+
+
 def _cmd_thesis_check(args: argparse.Namespace) -> int:
     checks = run_checks()
     passed = sum(1 for check in checks if check.ok)
@@ -318,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, ImportError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

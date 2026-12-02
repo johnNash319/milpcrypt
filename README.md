@@ -18,9 +18,10 @@ The end goal is a reproducible implementation of the thesis pipeline:
    model,
 5. build full cipher models and compute minimum active S-box counts.
 
-**Current milestone:** step 1 is implemented and tested for arbitrary
-bit-oriented S-boxes, together with an automated consistency check against
-the numbers printed in the thesis.
+**Current milestone:** steps 1 and 2 are implemented — arbitrary S-box
+differential extraction plus exact integer convex-hull facets of the
+possible paths — together with an automated consistency check against the
+numbers printed in the thesis.
 
 ## Quick start
 
@@ -34,6 +35,7 @@ python -m milpcrypt info present
 python -m milpcrypt ddt present
 python -m milpcrypt differentials present --kind impossible --class other --limit 20
 python -m milpcrypt report present --output results\present_differentials.txt
+python -m milpcrypt hull results\present_differentials.txt -o results\present_hull.txt
 python -m milpcrypt thesis-check
 python -m pytest
 ```
@@ -52,6 +54,7 @@ python -m pytest
 | `differentials ... --csv PATH` | export all matching paths as CSV |
 | `differentials ... --json PATH` | export all matching paths as JSON |
 | `report SPEC --output PATH` | write a bit-vector `Possibles:` / `Impossibles:` report (`--skip-zero-path` omits `(0,0)`) |
+| `hull INPUT` | compute exact integer facets of the convex hull of a differential CSV/TXT file |
 | `thesis-check` | compare computed values with the thesis tables/text (`--strict` exits 1 on failure) |
 
 `SPEC` can be a preset name, a path to a text file, a hex nibble string
@@ -111,6 +114,34 @@ Conventions:
   conflicts first, then weight below the branch number, then “other”.
   Only the “other” paths need cutting-off inequalities.
 
+## Convex hull
+
+`hull` reads the CSV/TXT output from the previous extraction step and computes
+the exact integer facet inequalities of the convex hull:
+
+```powershell
+python -m milpcrypt report present -o results\present_differentials.txt
+python -m milpcrypt hull results\present_differentials.txt -o results\present_hull.txt
+```
+
+Use `--json` / `--csv` for machine-readable facet data. The default hull set
+is the possible paths; the impossible paths are used to report how many
+facets actually cut an impossible path.
+
+Verified against the thesis's convex-hull counts:
+
+| S-box | Possible points | Facets | Cutting facets | Uncovered impossible paths |
+| --- | ---: | ---: | ---: | ---: |
+| PRESENT | 97 | **327** | 311 | 0 |
+| PRINCE | 106 | **300** | 284 | 0 |
+| KLEIN | 106 | **311** | 295 | 0 |
+
+Each S-box has 16 non-cutting facets, which are exactly the coordinate
+bounds (`x_i >= 0` and `x_i <= 1`); these cannot cut any 0/1 test point.
+
+Use the default report, which includes the `(0,0)` path. Omitting it with
+`--skip-zero-path` changes the hull: PRESENT then has 233 facets, not 327.
+
 ## Important validation finding: PRESENT Table 3.2
 
 `python -m milpcrypt thesis-check` recomputes every count and also compares
@@ -154,7 +185,8 @@ milpcrypt/
 ├── src/milpcrypt/
 │   ├── sbox.py       # DDT, possible/impossible paths, branch number, classes
 │   ├── presets.py    # PRESENT, PRINCE, PRINCE inverse, KLEIN S-boxes
-│   ├── report.py     # terminal tables, CSV/JSON export
+│   ├── report.py     # terminal tables, CSV/JSON/text export
+│   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
 │   ├── thesis.py     # printed tables + automated consistency checks
 │   └── cli.py        # python -m milpcrypt
 ├── tests/
@@ -172,8 +204,8 @@ milpcrypt/
 - [x] Differential branch number and thesis impossible-path classification
 - [x] CSV/JSON export of all differential paths
 - [x] Bit-vector text report (`Possibles:` / `Impossibles:`) of all differential paths
+- [x] Exact integer convex hull of possible paths → inequality set `Hset`
 - [x] Automated thesis-table and count validation
-- [ ] Convex hull of possible paths → inequality set `Hset`
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Sasaki et al. MILP reduction (Gurobi)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
@@ -185,6 +217,7 @@ milpcrypt/
 
 * Python ≥ 3.10 (tested on 3.14)
 * Core extraction: standard library only
+* Convex hull: `scipy` (`python -m pip install -e ".[hull]"`; included in
+  the `dev` extra)
 * MILP stages (roadmap): `gurobipy` (already licensed locally; `gbTest.py`
   checks the installation)
-* Convex-hull stages (roadmap): `scipy`/SageMath or another exact H-rep tool
