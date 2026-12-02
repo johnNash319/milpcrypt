@@ -173,7 +173,7 @@ def build_wiring_figure(
     permutation: Sequence[int],
     round_outputs: Sequence[Sequence[int]],
     round_inputs: Sequence[Sequence[int]] | None = None,
-    show_all_wires: bool = False,
+    show_all_wires: bool = True,
     show_inactive: bool = True,
     show_labels: bool = True,
 ) -> go.Figure:
@@ -285,6 +285,7 @@ def build_wiring_figure(
     active_wires: list[
         tuple[float, float, float, float, float, float]
     ] = []
+    all_ports: list[tuple[float, float, float]] = []
     active_ports: list[tuple[float, float, float]] = []
 
     for round_number, output in enumerate(outputs, 1):
@@ -309,6 +310,7 @@ def build_wiring_figure(
             segment = (*start, *end)
             if show_all_wires:
                 all_wires.append(segment)
+                all_ports.append(start)
             if output[source_bit]:
                 active_wires.append(segment)
                 active_ports.append(start)
@@ -318,9 +320,23 @@ def build_wiring_figure(
             _wire_trace(
                 "all permutation wires",
                 all_wires,
-                "rgba(90, 100, 115, 0.30)",
-                0.9,
-                0.45,
+                "rgba(73, 80, 87, 0.55)",
+                0.65,
+                0.55,
+            )
+        )
+        figure.add_trace(
+            go.Scatter3d(
+                x=[point[0] for point in all_ports],
+                y=[point[1] for point in all_ports],
+                z=[point[2] for point in all_ports],
+                mode="markers",
+                marker=dict(
+                    color="#6c757d", size=1.8, symbol="circle", opacity=0.7
+                ),
+                hoverinfo="skip",
+                showlegend=False,
+                name="all bit ports",
             )
         )
     if active_wires:
@@ -370,8 +386,8 @@ def build_wiring_figure(
             center = (x_center(sbox_index), 0.0, row_z(round_number))
             label_position = (
                 x_center(sbox_index),
-                -0.05,
-                row_z(round_number) + cube_size / 2 + 0.32,
+                -0.62,
+                row_z(round_number) + cube_size / 2 + 0.22,
             )
             label = f"S{sbox_index}"
             hover_lines = [
@@ -574,9 +590,8 @@ def build_wiring_figure(
                 zeroline=False,
                 showbackground=False,
             ),
-            camera=dict(eye=dict(x=2.4, y=-3.6, z=1.6)),
-            aspectmode="manual",
-            aspectratio=dict(x=2.8, y=1.1, z=2.4),
+            camera=dict(eye=dict(x=2.8, y=-4.2, z=1.8)),
+            aspectmode="data",
         ),
     )
     return figure
@@ -585,7 +600,7 @@ def build_wiring_figure(
 def build_characteristic_figure(
     solution: "SPNSolution",
     *,
-    show_all_wires: bool = False,
+    show_all_wires: bool = True,
     show_inactive: bool = True,
     show_labels: bool = True,
 ) -> go.Figure:

@@ -58,6 +58,7 @@ def test_3d_wiring_figure():
     assert len(figure.data) >= 5
     assert "toy-spn" in figure.layout.title.text
     assert figure.layout.scene.zaxis.ticktext == ("R1", "R2", "Ciphertext")
+    assert figure.layout.scene.aspectmode == "data"
     names = {trace.name for trace in figure.data}
     assert "active difference wires" in names
     assert "active S-box" in names

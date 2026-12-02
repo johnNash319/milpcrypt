@@ -93,11 +93,13 @@ S-box). It then picks one possible S-box output difference per active S-box
 using the selected rule and propagates the difference through every round.
 Intermediate differences are computed and read-only.
 
-Each round is a row of large 3D S-box cubes, with R1 at the top and the
-ciphertext row at the bottom. Active cubes and the wires leaving them are
-red; bit wires start at the cube faces so it is clear which S-box they come
-from. The background is white and the full permutation wiring is optional for
-clarity. The model can be rotated/zoomed and downloaded as interactive HTML.
+Each round is a row of large 3D S-box cubes with equal edge lengths, R1 at
+the top and the ciphertext row at the bottom. Active cubes and the wires
+leaving them are red. Every 4-bit S-box has four separate bit wires, starting
+at distinct positions on the cube's lower face and fanning out according to
+the permutation. Inactive wires are thin grey; active wires are thick red.
+The background is white. The model can be rotated/zoomed and downloaded as
+interactive HTML.
 
 > An S-box input difference generally has several possible output
 > differences. The UI rule (most probable / lowest weight / first possible)

@@ -346,8 +346,8 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
 
     controls = st.columns(3)
     show_all_wires = controls[0].checkbox(
-        "Show all permutation wires",
-        value=False,
+        "Show all permutation wires (thin grey)",
+        value=True,
         key="three_d_show_all",
     )
     show_inactive = controls[1].checkbox(
@@ -471,7 +471,9 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
               kablolar hangi S-box'a ait olduğunu gösterir.
             - R1 en üsttedir; turlar aşağı doğru ilerler ve en altta
               ciphertext satırı bulunur.
-            - Tüm permütasyon kabloları varsayılan olarak kapalıdır; beyaz
-              zeminde aktif kırmızı yolu net görmek için açabilirsin.
+            - Tüm permütasyon kabloları ince gri olarak varsayılan açıktır;
+              aktif kırmızı yolu daha net görmek için istersen kapatabilirsin.
+            - Her 4-bit S-box'tan dört ayrı bit kablosu çıkar; küpün alt
+              yüzeyindeki konumları hangi S-box'a ait olduklarını gösterir.
             """
         )
