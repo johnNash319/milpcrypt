@@ -383,6 +383,7 @@ class SPNSolution:
     bits: int
     block_bits: int
     num_sboxes: int
+    permutation: tuple[int, ...]
     num_active_sboxes: int
     active_per_round: tuple[int, ...]
     plaintext_difference: tuple[int, ...]
@@ -409,6 +410,7 @@ class SPNSolution:
             "bits": self.bits,
             "block_bits": self.block_bits,
             "num_sboxes": self.num_sboxes,
+            "permutation": list(self.permutation),
             "num_active_sboxes": self.num_active_sboxes,
             "active_per_round": list(self.active_per_round),
             "plaintext_difference": list(self.plaintext_difference),
@@ -868,6 +870,7 @@ class SPNModel:
             bits=bits,
             block_bits=block,
             num_sboxes=ns,
+            permutation=tuple(self.spn.permutation),
             num_active_sboxes=active_total,
             active_per_round=active_per_round,
             plaintext_difference=tuple(state_bits[0]),

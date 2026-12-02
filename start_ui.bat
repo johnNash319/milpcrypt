@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 
-python -c "import milpcrypt, streamlit" >nul 2>&1
+python -c "import milpcrypt, streamlit, plotly" >nul 2>&1
 if errorlevel 1 (
     echo Installing milpcrypt and the UI dependencies. This may take a minute...
     python -m pip install -e ".[dev,milp,ui]"

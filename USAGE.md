@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
 **Last updated:** 2026-12-02
-**Version:** 0.6.0
+**Version:** 0.7.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -39,7 +39,7 @@ project overview, thesis context, and the PRESENT DDT validation finding, see
 - The core extraction code uses **only the Python standard library**
 - Convex hull: `scipy` (+ NumPy)
 - SPN MILP model: `gurobipy` + `scipy` (Gurobi license required)
-- Graphical UI: `streamlit`
+- Graphical UI: `streamlit` + `plotly`
 
 ### Clone and install
 
@@ -87,7 +87,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 73 tests and should pass on a clean checkout.
+The test suite currently has 74 tests and should pass on a clean checkout.
 
 ---
 
@@ -565,9 +565,20 @@ Tabs:
 - **Differentials** — browse/filter paths and export CSV/JSON
 - **Convex hull** — upload a differential TXT/CSV and compute facets
 - **Active S-boxes** — build/download the LP model, solve, inspect the characteristic
+- **3D view** — interactive 3D characteristic with rounds as layers, active S-boxes, and permutation paths
 - **Thesis checks** — run the count/DDT consistency checks
 - **Tests** — run `pytest` inside the app
 - **Help** — in-app guide
+
+The **3D view** tab has three connection modes:
+
+- **Active bit paths** — lines for individual active output bits
+- **Active S-box links** — aggregated active S-box-to-S-box links
+- **All structural links** — every permutation connection, faintly
+
+Drag to rotate, scroll to zoom, hover a node for its Δin/Δout, limit the
+number of rounds shown, and download the interactive HTML. If no model has
+been solved yet, the tab offers a one-click PRESENT-10 demo.
 
 Every long action has a spinner; results are downloadable. The launcher
 `start_ui.bat` installs the UI dependencies on first use if Streamlit is
@@ -747,8 +758,9 @@ python -m milpcrypt ui
 
 Or double-click `start_ui.bat`. Use the sidebar to choose a preset/custom
 S-box, then work through the tabs. All generated reports, hull facets, LP
-models, and solution JSON files have download buttons, so no terminal
-redirection is needed. The UI is local to `127.0.0.1`.
+models, solution JSON files, and the interactive 3D HTML have download
+buttons, so no terminal redirection is needed. The UI is local to
+`127.0.0.1`.
 
 ---
 
@@ -1077,6 +1089,7 @@ spn = SPN.from_source_permutation(
 | --- | --- |
 | `num_active_sboxes` | Minimum/best objective |
 | `active_per_round` | Active count per round |
+| `permutation` | Destination bit permutation used by the model |
 | `plaintext_difference` / `ciphertext_difference` | Bit vectors |
 | `round_data` | Per-round `RoundCharacteristic` entries |
 | `status`, `is_optimal`, `mip_gap`, `best_bound`, `solve_time` | Solver status |
@@ -1285,7 +1298,8 @@ All hull coefficients are exact integers, normalized by their common gcd.
 
 The actual `round_data` contains all 16 S-box path pairs for every round;
 only a shortened example is shown here. `sbox_paths[j] = [Δin, Δout]` for
-S-box `j`.
+S-box `j`. The solution also includes the destination `permutation`, which
+the 3D view uses to draw the inter-round links.
 
 If the time limit is reached, `status` is `TIME_LIMIT`, `is_optimal` is
 false, and `mip_gap` / `best_bound` describe the remaining proof gap.
@@ -1463,7 +1477,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 73 tests.
+Current suite: 74 tests.
 
 ### Add a new S-box preset
 
@@ -1537,6 +1551,7 @@ a generic bit-permutation SPN MILP model with PRESENT bounds, and a local UI**.
 - [x] Active-S-box minimization and characteristic recovery
 - [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
 - [x] Local Streamlit UI with one-click launcher
+- [x] Interactive 3D differential characteristic view
 - [ ] Boura et al. extension (candidate inequalities from k-sums)
 - [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
       the correct DDTs and verify every remaining impossible path is cut
@@ -1552,6 +1567,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-02 | 0.7.0 | Added the interactive 3D differential-characteristic view to the UI, with active bit/S-box/structural connection modes and HTML export; test suite now 74 tests |
 | 2026-12-02 | 0.6.0 | Added the local Streamlit UI (`milpcrypt ui`, `start_ui.bat`) with tabs for S-boxes, differentials, hulls, active-S-box models, thesis checks, and tests; test suite now 73 tests |
 | 2026-12-02 | 0.5.0 | Added SPN MILP model constructor, Gurobi LP export, Sasaki-style set-cover cuts, active-S-box solve/characteristics, and 5-round window decomposition proving PRESENT-10 = 20; test suite now 72 tests |
 | 2026-12-02 | 0.4.0 | Added exact integer convex-hull computation from differential CSV/TXT files, with text/CSV/JSON outputs and cut statistics; test suite now 61 tests |
