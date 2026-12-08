@@ -49,10 +49,15 @@ def _hex_width(bits: int) -> int:
     return max(1, (bits + 3) // 4)
 
 
+# State vectors are indexed LSB first: ``state[i]`` is bit ``i`` and S-box
+# ``j`` covers bits ``j*n .. j*n + n - 1`` (the PRESENT numbering).  Tables
+# and hex strings are shown most significant S-box first, so S-box 0 is the
+# rightmost column, exactly like the printed hex state.
 def _bits_to_int(bits) -> int:
     value = 0
-    for bit in bits:
-        value = (value << 1) | (1 if bit else 0)
+    for index, bit in enumerate(bits):
+        if bit:
+            value |= 1 << index
     return value
 
 
@@ -65,15 +70,23 @@ def _bits_to_hex(bits) -> str:
     return f"{_bits_to_int(bits):0{width}X}"
 
 
+def _display_order(structure: _Structure) -> range:
+    """S-box indices in display order (most significant first)."""
+    return range(structure.num_sboxes - 1, -1, -1)
+
+
+def _sbox_value(bits, sbox_index: int, structure: _Structure) -> int:
+    offset = sbox_index * structure.bits
+    return _bits_to_int(bits[offset : offset + structure.bits])
+
+
 def _bits_to_nibbles(bits, structure: _Structure) -> list[str]:
+    """One hex cell per S-box, in display order."""
     width = _hex_width(structure.bits)
-    row: list[str] = []
-    for sbox_index in range(structure.num_sboxes):
-        offset = sbox_index * structure.bits
-        row.append(
-            f"{_bits_to_int(bits[offset:offset + structure.bits]):0{width}X}"
-        )
-    return row
+    return [
+        f"{_sbox_value(bits, sbox_index, structure):0{width}X}"
+        for sbox_index in _display_order(structure)
+    ]
 
 
 def _parse_cell(cell, bits: int) -> int:
@@ -96,12 +109,16 @@ def _parse_cell(cell, bits: int) -> int:
 
 
 def _row_to_bits(row, structure: _Structure) -> tuple[int, ...]:
-    bits: list[int] = []
-    for cell in row.tolist():
-        value = _parse_cell(cell, structure.bits)
-        bits.extend(int(bit) for bit in f"{value:0{structure.bits}b}")
-    if len(bits) != structure.block_bits:
+    """Parse a display-order row of hex cells into an LSB-first state."""
+    cells = row.tolist()
+    if len(cells) != structure.num_sboxes:
         raise ValueError("girdi satırı blok boyutuyla uyuşmuyor")
+    bits = [0] * structure.block_bits
+    for cell, sbox_index in zip(cells, _display_order(structure)):
+        value = _parse_cell(cell, structure.bits)
+        offset = sbox_index * structure.bits
+        for bit_index in range(structure.bits):
+            bits[offset + bit_index] = (value >> bit_index) & 1
     return tuple(bits)
 
 
@@ -114,9 +131,7 @@ def _output_from_selection(
     for sbox_index, delta_out in choices.items():
         offset = sbox_index * structure.bits
         for bit_index in range(structure.bits):
-            output[offset + bit_index] = (
-                delta_out >> (structure.bits - 1 - bit_index)
-            ) & 1
+            output[offset + bit_index] = (delta_out >> bit_index) & 1
     return tuple(output)
 
 
@@ -128,14 +143,7 @@ def _next_state(output: tuple[int, ...], permutation) -> tuple[int, ...]:
 
 
 def _ciphertext_hex(bits, structure: _Structure) -> str:
-    width = _hex_width(structure.bits)
-    chunks = []
-    for sbox_index in range(structure.num_sboxes):
-        offset = sbox_index * structure.bits
-        chunks.append(
-            f"{_bits_to_int(bits[offset:offset + structure.bits]):0{width}X}"
-        )
-    return "".join(chunks)
+    return "".join(_bits_to_nibbles(bits, structure))
 
 
 def _download(label: str, data: bytes, name: str, mime: str, key: str) -> None:
@@ -185,7 +193,9 @@ def _sbox_for_solution(solution, sidebar_sbox):
 def render_3d_editor_tab(sidebar_sbox=None) -> None:
     st.subheader("Manual 3D differential characteristic")
     st.caption(
-        "Only the round-1 input difference is editable. Each active S-box "
+        "Only the round-1 input difference is editable. S-boxes are numbered "
+        "as in the PRESENT paper: S0 is the least significant (rightmost) "
+        "nibble. Each active S-box "
         "offers its possible DDT output differences in a combobox. Select them "
         "round by round; the next round is generated from your selections and "
         "the total characteristic probability is the product of the chosen "
@@ -219,7 +229,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         if sbox is None:
             st.error(
                 "This solved structure is missing its S-box. Solve it again "
-                "in the Active S-boxes tab."
+                "in the Active S-boxes (Gurobi) tab."
             )
             return
         structure = _Structure(
@@ -283,7 +293,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         )
 
     width = _hex_width(structure.bits)
-    column_labels = [f"S{i}" for i in range(structure.num_sboxes)]
+    column_labels = [f"S{i}" for i in _display_order(structure)]
     row_labels = [f"R{i}" for i in range(1, structure.rounds + 1)]
     denominator = 1 << structure.bits
 
@@ -332,7 +342,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         input_bits = solved_input
     elif mode == "example":
         example_bits = [0] * structure.block_bits
-        example_bits[structure.bits - 1] = 1
+        example_bits[0] = 1
         input_bits = tuple(example_bits)
     else:
         input_bits = tuple(0 for _ in range(structure.block_bits))
@@ -420,10 +430,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
                 row_active = active[start : start + 2]
                 card_columns = st.columns(len(row_active))
                 for column, sbox_index in zip(card_columns, row_active):
-                    offset = sbox_index * structure.bits
-                    delta_in = _bits_to_int(
-                        state[offset : offset + structure.bits]
-                    )
+                    delta_in = _sbox_value(state, sbox_index, structure)
                     candidates = [
                         (delta_out, count)
                         for delta_out, count in enumerate(
@@ -488,12 +495,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
             next_state = _next_state(output, structure.permutation)
             paths = tuple(
                 (
-                    _bits_to_int(
-                        state[
-                            sbox_index * structure.bits :
-                            (sbox_index + 1) * structure.bits
-                        ]
-                    ),
+                    _sbox_value(state, sbox_index, structure),
                     selected[sbox_index],
                 )
                 for sbox_index in active
@@ -725,7 +727,11 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
     with st.expander("Nasıl okunur?"):
         st.markdown(
             """
-            - Tek düzenlenebilir fark **R1 giriş farkıdır**; S0 ilk S-box'tır.
+            - Tek düzenlenebilir fark **R1 giriş farkıdır**.
+            - Numaralandırma PRESENT makalesindeki gibidir: **S0 en sağdaki
+              (en anlamsız) nibble**, S15 en soldakidir; bit 0 durumun en
+              anlamsız bitidir. Tablolar ve 3D model hex yazımıyla aynı
+              sırada (solda en anlamlı S-box) çizilir.
             - Her aktif S-box için DDT'deki olası output farkları combobox'ta
               listelenir; `count` o farkı veren x sayısıdır ve
               `p = count / 2^n` S-box yol olasılığıdır.

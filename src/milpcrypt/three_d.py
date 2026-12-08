@@ -4,6 +4,10 @@ Rounds are stacked from R1 at the top to the ciphertext/next-state row at the
 bottom.  S-boxes are opaque matte cubes; every 4-bit S-box has four bit
 wires.  Active cubes show ``Δin`` above and ``Δout`` below (``?`` while the
 user has not selected an output difference yet).
+
+State vectors are indexed LSB first (``state[i]`` is bit ``i``; S-box ``j``
+covers bits ``j*n .. j*n + n - 1``).  Each row is drawn like the printed hex
+state: the most significant S-box is on the left and S-box 0 on the right.
 """
 
 from __future__ import annotations
@@ -17,9 +21,11 @@ if TYPE_CHECKING:
 
 
 def _bits_to_int(bits: Sequence[int]) -> int:
+    """Integer value of an LSB-first bit vector."""
     value = 0
-    for bit in bits:
-        value = (value << 1) | (1 if int(bit) else 0)
+    for index, bit in enumerate(bits):
+        if int(bit):
+            value |= 1 << index
     return value
 
 
@@ -270,8 +276,10 @@ def build_wiring_figure(
     bit_spacing = 0.16
     label_y = -0.62
 
+    # Bit 0 / S-box 0 are the least significant ones and sit on the right,
+    # so x decreases as the index grows.
     def x_center(sbox_index: int) -> float:
-        return sbox_index - (num_sboxes - 1) / 2
+        return (num_sboxes - 1) / 2 - sbox_index
 
     def row_z(round_number: int) -> float:
         return (rounds - round_number + 1) * z_step
@@ -279,7 +287,7 @@ def build_wiring_figure(
     final_z = 0.0
 
     def bit_offset(bit_index: int) -> float:
-        return (bit_index - (bits - 1) / 2) * bit_spacing
+        return ((bits - 1) / 2 - bit_index) * bit_spacing
 
     def source_port(round_number: int, sbox_index: int, bit_index: int):
         return (
@@ -305,8 +313,8 @@ def build_wiring_figure(
         )
 
     figure = go.Figure()
-    x_min = x_center(0) - 0.48
-    x_max = x_center(num_sboxes - 1) + 0.48
+    x_min = x_center(num_sboxes - 1) - 0.48
+    x_max = x_center(0) + 0.48
 
     guide_x: list[float | None] = []
     guide_y: list[float | None] = []

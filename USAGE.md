@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
-**Last updated:** 2026-12-02
-**Version:** 0.10.0
+**Last updated:** 2026-12-08
+**Version:** 0.13.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -87,7 +87,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 76 tests and should pass on a clean checkout.
+The test suite currently has 127 tests and should pass on a clean checkout.
 
 ---
 
@@ -479,7 +479,11 @@ Options:
 | `--permutation SPEC` | Bit permutation as a file or comma/space list; required with `--sbox` |
 | `--permutation-convention {destination,source}` | Table orientation (default: destination) |
 | `--rounds N` | Number of S-box layers/rounds |
-| `--sbox-inequalities {milp,greedy,all}` | S-box cut set (default: `milp`) |
+| `--sbox-inequalities {milp,greedy,extended,all}` | Reduction of the S-box cuts (default: `milp`) |
+| `--sbox-extension-k {2,3}` | With `extended`: sum up to this many facets (default: 2) |
+| `--sbox-targets {all,other}` | Impossible paths the cuts must remove; `other` is the thesis reduction (default: `all`) |
+| `--sbox-inequality-file PATH` | Use your own S-box inequalities instead of the hull cuts |
+| `--sbox-cuts-out PATH` | Write the S-box inequalities used by the model |
 | `--window-size K` | Add lower bounds from a K-round submodel at every window |
 | `--window-time-limit T` | Time limit for the window submodel (default: 600) |
 | `--lp PATH` | Write the Gurobi LP model |
@@ -497,7 +501,7 @@ With `--window-size 5`, the model proves:
 ```text
 Minimum/best active S-boxes: 20
 Status: OPTIMAL (gap 0.00%), best bound 20
-Active S-boxes per round: 2, 1, 1, 2, 4, 4, 2, 1, 1, 2
+Active S-boxes per round: 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
 ```
 
 The 5-round submodel has minimum 10. Every 5-round window therefore has at
@@ -524,10 +528,88 @@ The `milp` selection reproduces the thesis's Sasaki reduction counts:
   still cut.
 - `greedy`: greedy set cover; counts can differ from the thesis because of
   tie-breaking.
+- `extended`: Boura and Coggia's extended reduction (see below).
 - `all`: all cutting facets (311 for PRESENT).
 
-All three are exact for binary S-box differences; they trade model size
+All of them are exact for binary S-box differences; they trade model size
 against LP strength.
+
+#### Extended reduction (`--sbox-inequalities extended`)
+
+Boura and Coggia observed that the hull facets are not the only useful
+inequalities. For every possible path `p`, take the facets that are *tight*
+at `p` (`p` lies on their hyperplanes) and add up to `k` of them. A sum of
+valid inequalities is valid, and sums of facets meeting at a possible path
+can cut groups of impossible paths that no single facet cuts together. The
+extended candidate set is then reduced by the same MILP set cover as `milp`.
+
+`--sbox-extension-k` chooses `k` (2 or 3; sums of 2 .. k facets are
+generated). Internally only one candidate per *maximal* elimination set is
+kept, which does not change the optimum and keeps the set cover small.
+
+| S-box | Hull facets | Cutting facets | `greedy` | `milp` (Sasaki) | `extended` k=2 (Boura–Coggia) | `extended` k=3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PRESENT | 327 | 311 | 24 | 21 | **17** | 17 |
+| PRINCE | 300 | 284 | 27 | 22 | **19** | 18 |
+| PRINCE inverse | 300 | 284 | 27 | 22 | **19** | 18 |
+| KLEIN | 311 | 295 | 23 | 21 | **19** | 19 |
+
+The k=2 column reproduces the "Extended Red. with MILP" column of the
+thesis's Table 2.5. k=2 takes about a second per S-box; k=3 takes several
+seconds and only improves PRINCE here.
+
+#### Thesis reduction (`--sbox-targets other`)
+
+Every S-box in the model always gets three structural constraints:
+
+- the two **zero-I/O constraints** of Sun et al.,
+  `n·Σx − Σy ≥ 0` and `n·Σy − Σx ≥ 0`, which remove the impossible paths
+  with a zero input or a zero output difference;
+- the **differential-branch-number (DBN) constraint**
+  `Σx + Σy ≥ B·A` with `x_i ≤ A`, `y_i ≤ A`, which removes the impossible
+  paths whose weight is below the branch number `B`.
+
+With `--sbox-targets all` (the default) the cutting-off inequalities are
+reduced against all impossible paths, as in Sun et al. and Sasaki et al.
+With `--sbox-targets other` the thesis method is used: the zero-I/O and
+low-weight paths are dropped from the target set because the structural
+constraints already remove them, and the hull facets are reduced against
+the remaining "other" paths only.
+
+| S-box | Impossible | zero-I/O | weight < B | other (targets) | Cutting facets | `greedy` | `milp` | `extended` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PRESENT | 159 | 30 | 16 | 113 | 297 | 24 | 18 | **15** |
+| PRINCE | 150 | 30 | 0 | 120 | 276 | 26 | 22 | **18** |
+| PRINCE inverse | 150 | 30 | 0 | 120 | 276 | 24 | 22 | **18** |
+| KLEIN | 150 | 30 | 0 | 120 | 287 | 21 | 20 | **18** |
+
+The `extended` column (`--sbox-inequalities extended --sbox-targets other`,
+k=2) gives **15 / 18 / 18 / 18**: the counts the thesis reports for its own
+method, which combines Boura and Coggia's extension with this filter.
+
+The model stays exact: every impossible path is excluded either by a
+structural constraint or by a selected inequality (this is checked by the
+test suite on a one-S-box model). PRESENT-10 with `--sbox-targets other`
+has 5618 constraints (`milp`) or 5138 (`extended`) instead of 6098 and still
+proves 20.
+
+#### Your own S-box inequalities (`--sbox-inequality-file`)
+
+`--sbox-inequality-file PATH` replaces the convex-hull cuts with the
+inequalities in `PATH` (see [section 6.7](#67-s-box-inequality-file) for the
+format). The zero-I/O and DBN constraints are still added. The file is
+checked against the S-box:
+
+- an inequality that is violated by a **possible** path is an error, because
+  it would remove valid characteristics;
+- impossible paths that neither the file nor the structural constraints cut
+  are counted in the model summary (`WARNING ... not cut`). The model is
+  then a relaxation: its optimum is a lower bound. If the returned
+  characteristic uses an impossible S-box transition this is reported; if it
+  uses only possible transitions the optimum is still exact.
+
+`--sbox-cuts-out PATH` writes the inequalities a model uses, in the same
+format, so a reduced set can be saved, edited and fed back.
 
 #### LP and characteristic output
 
@@ -539,11 +621,116 @@ contains per-round state differences, active S-box indices, S-box
 input/output differences, and plaintext/ciphertext differences. Without
 `--json`, the same characteristic is printed in text form.
 
+#### Bit and S-box numbering
+
+Bits and S-boxes are numbered as in the PRESENT specification: bit 0 is the
+least significant bit of the state, and S-box `j` covers bits
+`j*n .. j*n+n-1`, so **S0 is the least significant (rightmost) hex digit**
+and S15 the leftmost one for PRESENT. The state `0x0000000000004004`
+therefore activates S0 and S3.
+
+The same numbering applies to `--permutation` (`permutation[i]` is the
+destination of bit `i`; for PRESENT `P(i) = 16*i mod 63`), to the LP
+variables `x_r_i` / `y_r_i` / `a_r_j`, to the `active` and `paths` lines of
+the text output, and to the 3D editor. Bit vectors in the JSON output are
+indexed by bit number (`state_in[i]` is bit `i`, LSB first), while the
+`*_hex` strings are ordinary hexadecimal numbers (most significant digit
+first).
+
 > Only PRESENT has a built-in preset at the moment. Custom SPNs with an
 > arbitrary bit permutation are supported. PRINCE and KLEIN have
 > non-bit-permutation linear layers and are future work.
 
-### 3.9 `ui`
+### 3.9 `sbox-cuts`
+
+Compute and reduce the S-box cutting-off inequalities without building a
+cipher model, or check a file of your own inequalities:
+
+```powershell
+# Thesis reduction (default): targets = "other" impossible paths, MILP set cover
+python -m milpcrypt sbox-cuts present
+
+# Classic reduction against all impossible paths
+python -m milpcrypt sbox-cuts present --targets all
+
+# Choose the reduction: milp (default), greedy, or Boura-Coggia's extended
+python -m milpcrypt sbox-cuts present --selection greedy
+python -m milpcrypt sbox-cuts present --selection extended            # 15
+python -m milpcrypt sbox-cuts present --selection extended --targets all   # 17
+python -m milpcrypt sbox-cuts prince --selection extended --targets all --extension-k 3
+
+# Save the reduced set (text is reusable as --sbox-inequality-file / --file)
+python -m milpcrypt sbox-cuts klein -o results/klein_cuts.txt --json results/klein_cuts.json
+
+# Check your own inequalities against an S-box
+python -m milpcrypt sbox-cuts present --file my_cuts.txt
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--targets {other,all}` | Impossible paths to cut (default: `other`, the thesis method) |
+| `--selection {milp,greedy,extended,all}` | Reduction of the cutting facets (default: `milp`) |
+| `--extension-k {2,3}` | With `extended`: sum up to this many facets (default: 2) |
+| `--file PATH` | Check your own inequality file instead of computing hull cuts |
+| `--output PATH`, `-o` | Write the inequalities as text |
+| `--json PATH` | Write inequalities and statistics as JSON |
+
+```text
+S-box inequality set
+====================
+S-box                     : PRESENT (C56B90AD3EF84712), 4-bit
+Source                    : convex hull of the possible paths
+Branch number             : 3
+Impossible paths          : 159
+  zero-I/O (Sun et al.)   : 30
+  weight < branch number  : 16
+  other                   : 113
+Targets                   : other only (zero-I/O and low-weight paths dropped) -> 113 paths
+Hull facets               : 327
+Facets cutting a target   : 297
+Reduction                 : milp
+Selected inequalities     : 18
+Impossible paths NOT cut  : 0 (exact with the zero-I/O and branch-number constraints)
+
+Inequalities (x0..x3 input bits, y0..y3 output bits, MSB first):
+    1: -2 x0 - 2 x1 + x2 - x3 - 2 y0 - y1 + y2 >= -6
+    ...
+```
+
+`Impossible paths NOT cut` counts the impossible paths removed neither by
+the listed inequalities nor by the zero-I/O / DBN constraints; it is 0 for
+every hull-based set.
+
+### 3.10 `solve-lp`
+
+Solve a complete model of your own with Gurobi. The file is solved exactly
+as written; LP and MPS formats (optionally `.gz`/`.bz2` compressed) are
+accepted.
+
+```powershell
+python -m milpcrypt solve-lp my_model.lp
+python -m milpcrypt solve-lp my_model.lp --time-limit 300 --json results/my.json --sol results/my.sol
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--time-limit T` | Time limit in seconds; 0 means unlimited (default: 600) |
+| `--mip-gap G` | Relative MIP gap target (default: 0) |
+| `--threads N` | Gurobi thread limit |
+| `--verbose` | Show the Gurobi log |
+| `--limit N` | Nonzero variables to print; 0 means all (default: 60) |
+| `--json PATH` | Write status, objective and all variable values as JSON |
+| `--sol PATH` | Write every variable value as a Gurobi-style `.sol` file |
+
+The command prints the model size, status, objective, bound, gap and the
+nonzero variables, and exits with status 1 when no feasible solution exists.
+A convenient starting point is a model exported with `active-sboxes --lp`:
+its S-box constraints are named `zeroio_in_r_j`, `zeroio_out_r_j`, `dbn_r_j`
+and `cut_r_j_k` (round `r`, S-box `j`), so they are easy to find and replace.
+If the variable names `x_r_i`, `y_r_i` and `a_r_j` are kept, the solution is
+also printed as a round-by-round characteristic.
+
+### 3.11 `ui`
 
 Launch the local graphical interface:
 
@@ -564,11 +751,37 @@ Tabs:
 - **S-box** — preset/custom S-box, DDT, counts, downloads
 - **Differentials** — browse/filter paths and export CSV/JSON
 - **Convex hull** — upload a differential TXT/CSV and compute facets
-- **Active S-boxes** — build/download the LP model, solve, inspect the characteristic
+- **Active S-boxes (Gurobi)** — the tab that runs the Gurobi MILP solver: **Solve with Gurobi** builds the model and finds the minimum number of active S-boxes with a characteristic attaining it; **Build model only (LP file)** builds it without solving so the LP file can be downloaded. The buttons are disabled with an explanation when `gurobipy` is missing. Details below
 - **3D editor** — input-difference-driven characteristic with a DDT output combobox per active S-box and total probability
 - **Thesis checks** — run the count/DDT consistency checks
 - **Tests** — run `pytest` inside the app
 - **Help** — in-app guide
+
+The **Active S-boxes (Gurobi)** tab first asks what to solve:
+
+- **A cipher model built here** has three steps.
+  1. *Cipher*: the PRESENT preset or a custom S-box and bit permutation, and
+     the number of rounds.
+  2. *S-box inequalities*: choose where the cutting-off inequalities come
+     from — **Convex hull** (every impossible path is cut), **Thesis
+     method** (the zero-I/O and branch-number impossibles are dropped and
+     the hull facets are reduced against the rest), or **My own S-box
+     inequalities** (upload a file or paste text). For the two hull-based
+     sources, **How to reduce the inequalities?** offers **MILP**,
+     **Greedy**, **Extended reduction** (Boura & Coggia, with k = 2 or 3)
+     and **No reduction**. **Compute / reduce the
+     S-box inequalities** shows the resulting set with the impossible-path
+     counts and offers it as a TXT/JSON download; the TXT can be edited and
+     uploaded again as your own file. The zero-I/O and DBN constraints are
+     always part of the model.
+  3. *Build and solve*: **Solve with Gurobi** or **Build model only (LP
+     file)**. The model summary, the inequalities used, the LP download and
+     the solution appear below. With incomplete custom inequalities the
+     result is marked as a lower bound when the characteristic uses an
+     impossible S-box transition.
+- **My own LP file** uploads an LP/MPS model and solves it as written
+  (objective, status, bound, nonzero variables, JSON/`.sol` downloads). A
+  model downloaded from the first mode can be edited and solved here.
 
 The **3D editor** tab works as follows:
 
@@ -788,6 +1001,13 @@ one DDT output difference from the combobox of every active S-box; completing
 a round generates the next one. The cubes, Δin/Δout labels, red wires,
 intermediate differences, and total characteristic probability update
 automatically. The UI is local to `127.0.0.1`.
+
+The input row and the 3D model use the PRESENT numbering described in
+[section 3.8](#bit-and-s-box-numbering): the columns run from S15 on the
+left to S0 on the right, like the printed hex state. For example, the
+4-round iterative PRESENT differential of Wang (2008, Table 5) starts from
+`x0 = 4, x3 = 4`: type `4` in columns **S0** and **S3**, choose Δout `0x5`
+for both, and round 2 shows S0 and S8 active with Δin `0x9`.
 
 ---
 
@@ -1078,6 +1298,53 @@ spn = SPN(
 model = SPNModel(spn, sbox_inequalities="milp", window_size=5)
 ```
 
+S-box inequality sets, the thesis reduction, and your own inequalities:
+
+```python
+from milpcrypt import get_preset
+from milpcrypt.spn import (
+    SPN, SPNModel, build_sbox_cut_set, custom_sbox_cut_set,
+    impossible_paths_in,
+)
+
+sbox = get_preset("present")
+
+# Thesis reduction: drop zero-I/O and low-weight impossibles, then reduce
+cuts = build_sbox_cut_set(sbox, selection="milp", targets="other")
+print(cuts.num_selected)          # 18
+
+# Boura-Coggia extended reduction, alone and with the thesis filter
+print(build_sbox_cut_set(sbox, selection="extended").num_selected)   # 17
+cuts = build_sbox_cut_set(
+    sbox, selection="extended", targets="other", extension_k=2
+)
+print(cuts.num_selected)          # 15
+print(cuts.format_stats())
+cuts.write("results/present_cuts.txt")
+
+model = SPNModel(SPN.present(10), sbox_targets="other", window_size=5)
+solution = model.solve(time_limit=60)   # 20 active S-boxes
+
+# Your own inequalities: a file path, text, or (coefficients, constant) pairs
+mine = custom_sbox_cut_set(sbox, "results/present_cuts.txt")
+print(mine.uncovered)             # impossible (Δin, Δout) paths left uncut
+model = SPNModel(SPN.present(10), sbox_inequalities=mine, window_size=5)
+solution = model.solve(time_limit=60)
+print(impossible_paths_in(solution, sbox))   # () for a valid characteristic
+```
+
+Solve a model file of your own:
+
+```python
+from milpcrypt.lpsolve import solve_lp_file
+
+result = solve_lp_file("my_model.lp", time_limit=300)
+print(result.status, result.objective)
+print(result.nonzero_variables[:5])
+print(result.format_text())
+result.write_json("results/my_model.json")
+```
+
 If your table is source-oriented (`table[output] = input`), use:
 
 ```python
@@ -1092,7 +1359,7 @@ spn = SPN.from_source_permutation(
 | --- | --- |
 | `name` | Cipher label |
 | `sbox` | `SBox` instance |
-| `permutation` | Destination bit permutation |
+| `permutation` | Destination bit permutation (bit 0 = least significant bit of the state) |
 | `rounds` | Number of S-box layers |
 | `bits` / `block_bits` | S-box width / block width |
 | `num_sboxes` | S-boxes per round |
@@ -1102,13 +1369,42 @@ spn = SPN.from_source_permutation(
 
 | Member | Meaning |
 | --- | --- |
-| `SPNModel(spn, sbox_inequalities="milp", window_size=None)` | Build the model |
+| `SPNModel(spn, sbox_inequalities="milp", sbox_targets="all", sbox_extension_k=2, window_size=None)` | Build the model |
+| `sbox_cuts` | The `SBoxCutSet` used by the model |
 | `summary()` | Model summary (cuts, window bound, vars, constraints, build time) |
 | `to_lp(path)` | Write the Gurobi LP model |
 | `solve(time_limit=600, mip_gap=0, output=False, threads=None)` | Solve and return `SPNSolution` |
 
-`sbox_inequalities` is `milp` (Sasaki-style set cover), `greedy`, or `all`.
-`window_size=K` solves a K-round submodel and adds sliding-window lower bounds.
+`sbox_inequalities` is `milp` (Sasaki-style set cover), `greedy`,
+`extended` (Boura–Coggia extension followed by the set cover; `k` from
+`sbox_extension_k`), `all`, or a ready `SBoxCutSet` (for example from
+`custom_sbox_cut_set`). `sbox_targets` is `all` or `other` (thesis
+reduction) and applies to the named selections. `window_size=K` solves a K-round submodel and adds
+sliding-window lower bounds.
+
+`SBoxCutSet` members (returned by `build_sbox_cut_set(sbox, selection=,
+targets=, extension_k=)` and `custom_sbox_cut_set(sbox, inequalities)`):
+
+| Member | Meaning |
+| --- | --- |
+| `inequalities` | Selected `HullInequality` objects (`coefficients . (x, y) + constant >= 0`, bits MSB first) |
+| `selection`, `targets` | `milp`/`greedy`/`extended`/`all`/`custom` and `all`/`other`/`custom` |
+| `extension_k`, `num_extension_sets`, `num_candidates` | Extended reduction: `k`, new elimination sets found by the sums, candidates given to the set cover |
+| `num_selected`, `total_cutting_facets`, `total_hull_facets` | Set sizes |
+| `num_impossibles`, `num_zero_io_impossibles`, `num_low_weight_impossibles`, `num_other_impossibles`, `num_target_impossibles` | Impossible-path counts by class |
+| `uncovered`, `is_exact` | Impossible `(Δin, Δout)` paths left uncut; exactness flag |
+| `expressions()`, `format_stats()`, `format_text()`, `write(path)`, `to_dict()` | Text/JSON output |
+
+`impossible_paths_in(solution, sbox)` lists the impossible S-box transitions
+a characteristic uses as `(round, S-box, Δin, Δout)`; it is empty unless the
+model was built from incomplete custom inequalities.
+
+`milpcrypt.lpsolve.solve_lp_file(path, time_limit=600, mip_gap=0,
+threads=None, output=False)` and `solve_lp_bytes(data, filename, ...)`
+return an `LPSolveResult` with `status`, `is_optimal`, `has_solution`,
+`sense`, `objective`, `best_bound`, `mip_gap`, `solve_time`, the model size,
+`variables` / `nonzero_variables`, the recognised `rounds`, and
+`format_text()`, `format_sol()`, `to_dict()`, `write_json()`, `write_sol()`.
 
 `SPNSolution` members:
 
@@ -1117,14 +1413,15 @@ spn = SPN.from_source_permutation(
 | `num_active_sboxes` | Minimum/best objective |
 | `active_per_round` | Active count per round |
 | `permutation` | Destination bit permutation used by the model |
-| `plaintext_difference` / `ciphertext_difference` | Bit vectors |
+| `plaintext_difference` / `ciphertext_difference` | Bit vectors, indexed by bit number (LSB first) |
 | `round_data` | Per-round `RoundCharacteristic` entries |
 | `status`, `is_optimal`, `mip_gap`, `best_bound`, `solve_time` | Solver status |
 | `format_text()` / `write_json(path)` | Human-readable / JSON output |
 
 Each `RoundCharacteristic` contains `state_in`, `state_out`, `next_state`,
 `active_sboxes`, all `sbox_paths` as `(Δin, Δout)` pairs, and the active
-count. See [section 6.6](#66-spn-model-and-solution-output).
+count. S-box `j` is the nibble at bits `j*n .. j*n+n-1`, so S-box 0 is the
+least significant one. See [section 6.6](#66-spn-model-and-solution-output).
 
 ---
 
@@ -1300,9 +1597,9 @@ All hull coefficients are exact integers, normalized by their common gcd.
   },
   "solution": {
     "num_active_sboxes": 20,
-    "active_per_round": [2, 1, 1, 2, 4, 4, 2, 1, 1, 2],
-    "plaintext_hex": "0000000099000000",
-    "ciphertext_hex": "0000004000440044",
+    "active_per_round": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+    "plaintext_hex": "0003300000000000",
+    "ciphertext_hex": "1000000000801080",
     "status": "OPTIMAL",
     "is_optimal": true,
     "mip_gap": 0.0,
@@ -1311,12 +1608,12 @@ All hull coefficients are exact integers, normalized by their common gcd.
     "round_data": [
       {
         "round": 1,
-        "state_in_hex": "0000000099000000",
-        "state_out_hex": "0000000022000000",
-        "next_state_hex": "0000000000C00000",
-        "active_sboxes": [8, 9],
+        "state_in_hex": "0003300000000000",
+        "state_out_hex": "0004400000000000",
+        "next_state_hex": "0000180000000000",
+        "active_sboxes": [11, 12],
         "active_count": 2,
-        "sbox_paths": [[9, 2]]
+        "sbox_paths": [[3, 4]]
       }
     ]
   }
@@ -1325,11 +1622,54 @@ All hull coefficients are exact integers, normalized by their common gcd.
 
 The actual `round_data` contains all 16 S-box path pairs for every round;
 only a shortened example is shown here. `sbox_paths[j] = [Δin, Δout]` for
-S-box `j`. The solution also includes the destination `permutation`, which
+S-box `j`, where S-box 0 is the least significant (rightmost) hex digit: in
+the example the digits `33` of `0003300000000000` are S-boxes 12 and 11.
+The solution also includes the destination `permutation`, which
 the 3D editor uses to draw the inter-round links.
 
 If the time limit is reached, `status` is `TIME_LIMIT`, `is_optimal` is
 false, and `mip_gap` / `best_bound` describe the remaining proof gap.
+
+### 6.7 S-box inequality file
+
+Used by `active-sboxes --sbox-inequality-file`, `sbox-cuts --file` and the
+UI; written by `sbox-cuts -o`, `active-sboxes --sbox-cuts-out` and the UI
+download. An inequality is over the `2n` difference bits of an `n`-bit
+S-box: `x0..x{n-1}` are the input difference bits and `y0..y{n-1}` the
+output difference bits, **MSB first** (`x0` is the most significant input
+bit), the variable order of the thesis and of the hull output.
+
+```text
+# milpcrypt S-box inequalities
+# comment lines start with #, // or \
+-x0 + x1 + x2 - x3 - y3 >= -2
+x3 + y0 + y1 + y2 - y3 >= 0
+c7: 2 x0 - y1 <= 3
+```
+
+Accepted forms:
+
+- **Expressions**, one per line, with `>=` or `<=`, constants on either
+  side, coefficients written `2 x0`, `2*x0` or `2x0`, and an optional
+  `name:` label. `x4..x7` (for a 4-bit S-box) are accepted as aliases of
+  `y0..y3`, matching the hull report. LP section keywords such as
+  `Subject To`, `Binary` and `End` are skipped, so the constraint section
+  of an LP file can be pasted as is.
+- **Numeric rows** of `2n + 1` integers: the `2n` coefficients followed by
+  the constant `c` of `a·v + c >= 0`.
+- The **CSV or JSON written by `hull`**, or a JSON list of
+  `[a0, ..., a{2n-1}, c]` rows.
+
+Equalities and strict inequalities are not accepted. Each inequality must be
+satisfied by every possible path of the S-box.
+
+### 6.8 LP solution output
+
+`solve-lp --json` writes `source`, `status`, `is_optimal`, `has_solution`,
+`sense`, `objective`, `best_bound`, `mip_gap`, `solve_time`, the model size,
+`variables` (name → value), `nonzero_variables`, and `rounds` when the
+milpcrypt variable names are recognised. `--sol` writes one `name value`
+line per variable after a `# Objective value = ...` comment.
 
 ---
 
@@ -1504,7 +1844,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 76 tests.
+Current suite: 127 tests.
 
 ### Add a new S-box preset
 
@@ -1579,9 +1919,14 @@ a generic bit-permutation SPN MILP model with PRESENT bounds, and a local UI**.
 - [x] PRESENT 5-round = 10 and 10-round = 20 active S-boxes, proven
 - [x] Local Streamlit UI with one-click launcher
 - [x] Input-difference-driven 3D characteristic editor with per-S-box DDT output selection and total probability
-- [ ] Boura et al. extension (candidate inequalities from k-sums)
-- [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
-      the correct DDTs and verify every remaining impossible path is cut
+- [x] Thesis-filtered reduction on the hull facets: zero-I/O and
+      branch-number impossibles dropped, 18 / 22 / 22 / 20 inequalities
+      (PRESENT / PRINCE / PRINCE inverse / KLEIN), verified exact
+- [x] User-supplied S-box inequalities with validation, and solving
+      user-supplied LP/MPS models
+- [x] Boura–Coggia extended reduction (candidate inequalities from k-sums):
+      17 / 19 / 19 / 19, and 15 / 18 / 18 / 18 together with the thesis
+      filter, reproducing the thesis's counts on the correct DDTs
 - [ ] PRINCE / KLEIN non-bit-permutation linear layers
 - [ ] Linear (LAT-based) counterpart
 
@@ -1594,6 +1939,10 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-08 | 0.13.0 | Added Boura–Coggia's extended reduction as a third reduction choice next to `milp` and `greedy` (`--sbox-inequalities extended`, `sbox-cuts --selection extended`, `--sbox-extension-k` / `--extension-k`, and a reduction choice in the UI): 17 / 19 / 19 / 19 inequalities, and 15 / 18 / 18 / 18 with the thesis filter; test suite now 127 tests |
+| 2026-12-08 | 0.12.0 | Added the thesis reduction (`--sbox-targets other`, `sbox-cuts`): hull facets reduced against the impossible paths left after dropping the zero-I/O and branch-number ones (PRESENT 21 → 18, KLEIN 21 → 20); user-supplied S-box inequalities (`--sbox-inequality-file`, validated against the S-box); `solve-lp` for user-supplied LP/MPS models; named S-box constraints in exported LP files; the Gurobi tab of the UI exposes all three; test suite now 113 tests |
+| 2026-12-08 | 0.11.1 | Made the Gurobi solve step explicit in the UI: the tab is now "Active S-boxes (Gurobi)" with a short how-to, a primary **Solve with Gurobi** button, a missing-Gurobi notice, and a result banner; a window size that is not smaller than the round count is now skipped with a warning instead of failing the solve |
+| 2026-12-08 | 0.11.0 | Switched bit and S-box numbering to the PRESENT convention (bit 0 = LSB, S0 = least significant nibble) in the MILP model, solver output, JSON bit vectors, and the 3D editor, so published characteristics can be entered as written; `start_ui.bat` now prefers a project `.venv`; test suite now 81 tests |
 | 2026-12-02 | 0.10.0 | Replaced automatic output selection with per-active-S-box DDT comboboxes, round-by-round manual selection, Δin/Δout cube labels, and exact total characteristic probability |
 | 2026-12-02 | 0.9.2 | Made S-box cubes fully opaque and matte (no transparency or specular reflection) so lower red cubes do not tint upper cubes |
 | 2026-12-02 | 0.9.1 | Fixed cube aspect ratio (equal edges), made all inactive permutation wires thin grey by default, and clarified the four bit wires per 4-bit S-box |

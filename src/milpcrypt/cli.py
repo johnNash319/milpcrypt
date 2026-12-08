@@ -220,12 +220,48 @@ def build_parser() -> argparse.ArgumentParser:
     )
     active.add_argument(
         "--sbox-inequalities",
-        choices=("milp", "greedy", "all"),
+        choices=("milp", "greedy", "extended", "all"),
         default="milp",
         help=(
-            "S-box cut set: milp set-cover, greedy, or all cutting facets "
+            "S-box cut set: milp set-cover, greedy, extended (Boura-Coggia "
+            "extension followed by the set cover), or all cutting facets "
             "(default: milp)"
         ),
+    )
+    active.add_argument(
+        "--sbox-extension-k",
+        type=int,
+        choices=(2, 3),
+        default=2,
+        help=(
+            "with --sbox-inequalities extended: sum up to this many facets "
+            "(default: 2)"
+        ),
+    )
+    active.add_argument(
+        "--sbox-targets",
+        choices=("all", "other"),
+        default="all",
+        help=(
+            "impossible paths the S-box cuts must remove: all of them, or "
+            "'other' for the thesis method, which drops the paths already "
+            "removed by the zero-I/O and branch-number constraints "
+            "(default: all)"
+        ),
+    )
+    active.add_argument(
+        "--sbox-inequality-file",
+        metavar="PATH",
+        help=(
+            "use your own S-box inequalities from this file instead of the "
+            "convex-hull cuts (LP-style expressions, numeric rows, or hull "
+            "CSV/JSON)"
+        ),
+    )
+    active.add_argument(
+        "--sbox-cuts-out",
+        metavar="PATH",
+        help="write the S-box inequalities used by the model to this file",
     )
     active.add_argument(
         "--window-size",
@@ -279,6 +315,101 @@ def build_parser() -> argparse.ArgumentParser:
         help="build/write the model but do not solve it",
     )
     active.set_defaults(handler=_cmd_active_sboxes)
+
+    cuts = subparsers.add_parser(
+        "sbox-cuts",
+        help=(
+            "compute and reduce the S-box cutting-off inequalities, or "
+            "check a file of your own inequalities"
+        ),
+    )
+    _add_sbox_argument(cuts)
+    cuts.add_argument(
+        "--targets",
+        choices=("all", "other"),
+        default="other",
+        help=(
+            "impossible paths to cut: 'other' (thesis method: zero-I/O and "
+            "low-weight paths are left to the zero-I/O and branch-number "
+            "constraints) or 'all' (default: other)"
+        ),
+    )
+    cuts.add_argument(
+        "--selection",
+        choices=("milp", "greedy", "extended", "all"),
+        default="milp",
+        help=(
+            "reduction of the cutting facets: milp set cover, greedy, "
+            "extended (Boura-Coggia extension followed by the set cover), "
+            "or all (default: milp)"
+        ),
+    )
+    cuts.add_argument(
+        "--extension-k",
+        type=int,
+        choices=(2, 3),
+        default=2,
+        help="with --selection extended: sum up to this many facets (default: 2)",
+    )
+    cuts.add_argument(
+        "--file",
+        metavar="PATH",
+        help=(
+            "check your own inequality file against the S-box instead of "
+            "computing the convex-hull cuts"
+        ),
+    )
+    cuts.add_argument(
+        "--output",
+        "-o",
+        metavar="PATH",
+        help="write the inequalities as a text file (reusable as input)",
+    )
+    cuts.add_argument(
+        "--json",
+        metavar="PATH",
+        help="write the inequalities and statistics as JSON",
+    )
+    cuts.set_defaults(handler=_cmd_sbox_cuts)
+
+    solve_lp = subparsers.add_parser(
+        "solve-lp",
+        help="solve your own LP/MPS model file with Gurobi",
+    )
+    solve_lp.add_argument("model", help="LP or MPS model file")
+    solve_lp.add_argument(
+        "--time-limit",
+        type=float,
+        default=600.0,
+        help="Gurobi time limit in seconds; 0 means no limit (default: 600)",
+    )
+    solve_lp.add_argument(
+        "--mip-gap",
+        type=float,
+        default=0.0,
+        help="relative MIP gap target (default: 0)",
+    )
+    solve_lp.add_argument(
+        "--threads", type=int, help="optional Gurobi thread limit"
+    )
+    solve_lp.add_argument(
+        "--verbose", action="store_true", help="show the Gurobi log"
+    )
+    solve_lp.add_argument(
+        "--limit",
+        type=int,
+        default=60,
+        help="nonzero variables to print; 0 means all (default: 60)",
+    )
+    solve_lp.add_argument(
+        "--json", metavar="PATH", help="write the solution as JSON"
+    )
+    solve_lp.add_argument(
+        "--sol",
+        metavar="PATH",
+        help="write every variable value as a Gurobi-style .sol file",
+    )
+    solve_lp.set_defaults(handler=_cmd_solve_lp)
 
     ui = subparsers.add_parser(
         "ui",
@@ -506,7 +637,13 @@ def _cmd_active_sboxes(args: argparse.Namespace) -> int:
         raise ValueError("--permutation is only used with --sbox")
 
     try:
-        from .spn import SPN, SPNModel, parse_permutation
+        from .spn import (
+            SPN,
+            SPNModel,
+            custom_sbox_cut_set,
+            impossible_paths_in,
+            parse_permutation,
+        )
     except ImportError as exc:
         raise RuntimeError(
             "SPN models require scipy and gurobipy; install with "
@@ -527,10 +664,22 @@ def _cmd_active_sboxes(args: argparse.Namespace) -> int:
             rounds=args.rounds,
         )
 
+    sbox_inequalities = args.sbox_inequalities
+    if args.sbox_inequality_file:
+        sbox_inequalities = custom_sbox_cut_set(
+            spn.sbox,
+            Path(args.sbox_inequality_file).expanduser().read_text(
+                encoding="utf-8-sig"
+            ),
+            source=f"file {Path(args.sbox_inequality_file).name}",
+        )
+
     try:
         model = SPNModel(
             spn,
-            sbox_inequalities=args.sbox_inequalities,
+            sbox_inequalities=sbox_inequalities,
+            sbox_targets=args.sbox_targets,
+            sbox_extension_k=args.sbox_extension_k,
             window_size=args.window_size,
             window_time_limit=(
                 args.window_time_limit
@@ -548,6 +697,11 @@ def _cmd_active_sboxes(args: argparse.Namespace) -> int:
     if args.lp:
         exports.append(str(model.to_lp(args.lp)))
         print(f"Wrote LP model: {exports[-1]}")
+    if args.sbox_cuts_out:
+        print(
+            "Wrote S-box inequalities: "
+            f"{model.sbox_cuts.write(args.sbox_cuts_out)}"
+        )
 
     payload = {"model": asdict(summary)}
     if args.build_only:
@@ -568,6 +722,13 @@ def _cmd_active_sboxes(args: argparse.Namespace) -> int:
     )
     print("")
     print(solution.format_text())
+    invalid = impossible_paths_in(solution, spn.sbox)
+    if invalid:
+        print(
+            f"Warning: the S-box inequalities do not cut every impossible "
+            f"path and this characteristic uses {len(invalid)} impossible "
+            "S-box transition(s); the value above is only a lower bound."
+        )
     if not solution.is_optimal:
         print(
             "Warning: time limit reached; this is the best characteristic "
@@ -580,6 +741,83 @@ def _cmd_active_sboxes(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote JSON: {path}")
+    return 0
+
+
+def _cmd_sbox_cuts(args: argparse.Namespace) -> int:
+    try:
+        from .spn import build_sbox_cut_set, custom_sbox_cut_set
+    except ImportError as exc:
+        raise RuntimeError(
+            "S-box cut reduction requires scipy and gurobipy; install with "
+            'python -m pip install -e ".[milp]"'
+        ) from exc
+
+    sbox = resolve_sbox(args.spec)
+    if args.file:
+        path = Path(args.file).expanduser()
+        cut_set = custom_sbox_cut_set(
+            sbox,
+            path.read_text(encoding="utf-8-sig"),
+            source=f"file {path.name}",
+        )
+    else:
+        cut_set = build_sbox_cut_set(
+            sbox,
+            selection=args.selection,
+            targets=args.targets,
+            extension_k=args.extension_k,
+        )
+
+    print(cut_set.format_stats())
+    print("")
+    print(
+        f"Inequalities (x0..x{sbox.bits - 1} input bits, "
+        f"y0..y{sbox.bits - 1} output bits, MSB first):"
+    )
+    for index, expression in enumerate(cut_set.expressions(), 1):
+        print(f"  {index:>3}: {expression}")
+
+    if args.output:
+        print(f"Wrote: {cut_set.write(args.output)}")
+    if args.json:
+        path = Path(args.json).expanduser()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(cut_set.to_dict(), indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"Wrote JSON: {path}")
+    return 0
+
+
+def _cmd_solve_lp(args: argparse.Namespace) -> int:
+    try:
+        from .lpsolve import solve_lp_file
+    except ImportError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+    result = solve_lp_file(
+        args.model,
+        time_limit=args.time_limit if args.time_limit > 0 else None,
+        mip_gap=args.mip_gap,
+        threads=args.threads,
+        output=args.verbose,
+    )
+    print(result.format_text(limit=None if args.limit == 0 else args.limit))
+    if args.json:
+        print(f"Wrote JSON: {result.write_json(args.json)}")
+    if args.sol:
+        if result.has_solution:
+            print(f"Wrote solution: {result.write_sol(args.sol)}")
+        else:
+            print("No solution to write.")
+    if not result.has_solution:
+        return 1
+    if not result.is_optimal:
+        print(
+            "Warning: the solve stopped before proving optimality; this is "
+            "the best solution found."
+        )
     return 0
 
 
