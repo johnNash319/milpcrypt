@@ -605,7 +605,9 @@ def render_active_tab(sidebar_sbox) -> None:
             key="spn_permutation",
             help=(
                 "The default is the PRESENT pLayer for a 64-bit state. "
-                "Replace it for a different block size."
+                "Replace it for a different block size. Bit 0 is the least "
+                "significant bit of the state and S-box j covers bits "
+                "j*n .. j*n+n-1 (PRESENT numbering)."
             ),
         )
         permutation_file = st.file_uploader(
@@ -956,6 +958,12 @@ def render_help_tab() -> None:
         cubes show Δin above and the chosen Δout below. The total
         characteristic probability is the product of the chosen path
         probabilities. R1 is at the top and the background is white.
+
+        **Numbering.** Bits and S-boxes are numbered as in the PRESENT
+        paper: bit 0 is the least significant bit of the state and S0 is the
+        least significant (rightmost) nibble, so the hex state
+        `0x0000000000004004` activates S0 and S3. This applies to the
+        solver output, the 3D editor, and custom permutations.
 
         **5. Thesis checks.** Run the automated count/DDT comparison.
 

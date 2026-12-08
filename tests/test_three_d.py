@@ -85,3 +85,14 @@ def test_3d_wiring_figure():
     )
     names = {trace.name for trace in all_wires.data}
     assert "all permutation wires" in names
+
+
+def test_3d_sbox_zero_is_rightmost():
+    figure = build_characteristic_figure(_toy_solution())
+    positions = {}
+    for trace in figure.data:
+        if trace.name in ("active S-box labels", "passive S-box labels"):
+            for label, x in zip(trace.text, trace.x):
+                positions[label] = x
+    # Drawn like the printed hex state: S0 (least significant) on the right.
+    assert positions["S0"] > positions["S1"]

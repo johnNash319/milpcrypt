@@ -1,7 +1,7 @@
 # milpcrypt — Usage Guide
 
-**Last updated:** 2026-12-02
-**Version:** 0.10.0
+**Last updated:** 2026-12-08
+**Version:** 0.11.0
 **Repository:** <https://github.com/johnNash319/milpcrypt> (public; only the owner can push to `main`)
 
 This guide explains how to install and use the `milpcrypt` toolkit. For the
@@ -87,7 +87,7 @@ python -m milpcrypt info present
 python -m pytest
 ```
 
-The test suite currently has 76 tests and should pass on a clean checkout.
+The test suite currently has 81 tests and should pass on a clean checkout.
 
 ---
 
@@ -497,7 +497,7 @@ With `--window-size 5`, the model proves:
 ```text
 Minimum/best active S-boxes: 20
 Status: OPTIMAL (gap 0.00%), best bound 20
-Active S-boxes per round: 2, 1, 1, 2, 4, 4, 2, 1, 1, 2
+Active S-boxes per round: 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
 ```
 
 The 5-round submodel has minimum 10. Every 5-round window therefore has at
@@ -538,6 +538,22 @@ the bit-permutation equalities, and the selected cutting-off inequalities.
 contains per-round state differences, active S-box indices, S-box
 input/output differences, and plaintext/ciphertext differences. Without
 `--json`, the same characteristic is printed in text form.
+
+#### Bit and S-box numbering
+
+Bits and S-boxes are numbered as in the PRESENT specification: bit 0 is the
+least significant bit of the state, and S-box `j` covers bits
+`j*n .. j*n+n-1`, so **S0 is the least significant (rightmost) hex digit**
+and S15 the leftmost one for PRESENT. The state `0x0000000000004004`
+therefore activates S0 and S3.
+
+The same numbering applies to `--permutation` (`permutation[i]` is the
+destination of bit `i`; for PRESENT `P(i) = 16*i mod 63`), to the LP
+variables `x_r_i` / `y_r_i` / `a_r_j`, to the `active` and `paths` lines of
+the text output, and to the 3D editor. Bit vectors in the JSON output are
+indexed by bit number (`state_in[i]` is bit `i`, LSB first), while the
+`*_hex` strings are ordinary hexadecimal numbers (most significant digit
+first).
 
 > Only PRESENT has a built-in preset at the moment. Custom SPNs with an
 > arbitrary bit permutation are supported. PRINCE and KLEIN have
@@ -788,6 +804,13 @@ one DDT output difference from the combobox of every active S-box; completing
 a round generates the next one. The cubes, Δin/Δout labels, red wires,
 intermediate differences, and total characteristic probability update
 automatically. The UI is local to `127.0.0.1`.
+
+The input row and the 3D model use the PRESENT numbering described in
+[section 3.8](#bit-and-s-box-numbering): the columns run from S15 on the
+left to S0 on the right, like the printed hex state. For example, the
+4-round iterative PRESENT differential of Wang (2008, Table 5) starts from
+`x0 = 4, x3 = 4`: type `4` in columns **S0** and **S3**, choose Δout `0x5`
+for both, and round 2 shows S0 and S8 active with Δin `0x9`.
 
 ---
 
@@ -1092,7 +1115,7 @@ spn = SPN.from_source_permutation(
 | --- | --- |
 | `name` | Cipher label |
 | `sbox` | `SBox` instance |
-| `permutation` | Destination bit permutation |
+| `permutation` | Destination bit permutation (bit 0 = least significant bit of the state) |
 | `rounds` | Number of S-box layers |
 | `bits` / `block_bits` | S-box width / block width |
 | `num_sboxes` | S-boxes per round |
@@ -1117,14 +1140,15 @@ spn = SPN.from_source_permutation(
 | `num_active_sboxes` | Minimum/best objective |
 | `active_per_round` | Active count per round |
 | `permutation` | Destination bit permutation used by the model |
-| `plaintext_difference` / `ciphertext_difference` | Bit vectors |
+| `plaintext_difference` / `ciphertext_difference` | Bit vectors, indexed by bit number (LSB first) |
 | `round_data` | Per-round `RoundCharacteristic` entries |
 | `status`, `is_optimal`, `mip_gap`, `best_bound`, `solve_time` | Solver status |
 | `format_text()` / `write_json(path)` | Human-readable / JSON output |
 
 Each `RoundCharacteristic` contains `state_in`, `state_out`, `next_state`,
 `active_sboxes`, all `sbox_paths` as `(Δin, Δout)` pairs, and the active
-count. See [section 6.6](#66-spn-model-and-solution-output).
+count. S-box `j` is the nibble at bits `j*n .. j*n+n-1`, so S-box 0 is the
+least significant one. See [section 6.6](#66-spn-model-and-solution-output).
 
 ---
 
@@ -1300,9 +1324,9 @@ All hull coefficients are exact integers, normalized by their common gcd.
   },
   "solution": {
     "num_active_sboxes": 20,
-    "active_per_round": [2, 1, 1, 2, 4, 4, 2, 1, 1, 2],
-    "plaintext_hex": "0000000099000000",
-    "ciphertext_hex": "0000004000440044",
+    "active_per_round": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+    "plaintext_hex": "0003300000000000",
+    "ciphertext_hex": "1000000000801080",
     "status": "OPTIMAL",
     "is_optimal": true,
     "mip_gap": 0.0,
@@ -1311,12 +1335,12 @@ All hull coefficients are exact integers, normalized by their common gcd.
     "round_data": [
       {
         "round": 1,
-        "state_in_hex": "0000000099000000",
-        "state_out_hex": "0000000022000000",
-        "next_state_hex": "0000000000C00000",
-        "active_sboxes": [8, 9],
+        "state_in_hex": "0003300000000000",
+        "state_out_hex": "0004400000000000",
+        "next_state_hex": "0000180000000000",
+        "active_sboxes": [11, 12],
         "active_count": 2,
-        "sbox_paths": [[9, 2]]
+        "sbox_paths": [[3, 4]]
       }
     ]
   }
@@ -1325,7 +1349,9 @@ All hull coefficients are exact integers, normalized by their common gcd.
 
 The actual `round_data` contains all 16 S-box path pairs for every round;
 only a shortened example is shown here. `sbox_paths[j] = [Δin, Δout]` for
-S-box `j`. The solution also includes the destination `permutation`, which
+S-box `j`, where S-box 0 is the least significant (rightmost) hex digit: in
+the example the digits `33` of `0003300000000000` are S-boxes 12 and 11.
+The solution also includes the destination `permutation`, which
 the 3D editor uses to draw the inter-round links.
 
 If the time limit is reached, `status` is `TIME_LIMIT`, `is_optimal` is
@@ -1504,7 +1530,7 @@ using a personal access token or Git Credential Manager/browser login.
 python -m pytest
 ```
 
-Current suite: 76 tests.
+Current suite: 81 tests.
 
 ### Add a new S-box preset
 
@@ -1594,6 +1620,7 @@ the new commands/API here, and add a change-log entry.
 
 | Date | Version | Change |
 | --- | --- | --- |
+| 2026-12-08 | 0.11.0 | Switched bit and S-box numbering to the PRESENT convention (bit 0 = LSB, S0 = least significant nibble) in the MILP model, solver output, JSON bit vectors, and the 3D editor, so published characteristics can be entered as written; `start_ui.bat` now prefers a project `.venv`; test suite now 81 tests |
 | 2026-12-02 | 0.10.0 | Replaced automatic output selection with per-active-S-box DDT comboboxes, round-by-round manual selection, Δin/Δout cube labels, and exact total characteristic probability |
 | 2026-12-02 | 0.9.2 | Made S-box cubes fully opaque and matte (no transparency or specular reflection) so lower red cubes do not tint upper cubes |
 | 2026-12-02 | 0.9.1 | Fixed cube aspect ratio (equal edges), made all inactive permutation wires thin grey by default, and clarified the four bit wires per 4-bit S-box |

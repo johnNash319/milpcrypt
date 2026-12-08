@@ -97,6 +97,14 @@ the next round and the next set of active S-boxes/comboboxes appears.
 Intermediate differences are never edited directly; they are generated from
 your selections.
 
+Bits and S-boxes are numbered as in the PRESENT specification: bit 0 is the
+least significant bit of the state, and S-box `j` covers bits
+`j*n .. j*n+n-1`, so **S0 is the least significant (rightmost) hex digit**
+and S15 the leftmost one for PRESENT. The state `0x0000000000004004`
+therefore activates S0 and S3. Tables and the 3D model are
+drawn in the same order as the printed hex state (S15 on the left, S0 on the
+right), so published characteristics can be entered as they are written.
+
 Each round is a row of large, opaque, matte 3D S-box cubes with equal edge
 lengths, R1 at the top and the ciphertext/next-state row at the bottom.
 Active cubes show **Δin above** and the selected **Δout below** (`Δout=?`
@@ -220,7 +228,7 @@ This proves the 10-round PRESENT bound:
 ```text
 Minimum/best active S-boxes: 20
 Status: OPTIMAL (gap 0.00%), best bound 20
-Active S-boxes per round: 2, 1, 1, 2, 4, 4, 2, 1, 1, 2
+Active S-boxes per round: 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
 ```
 
 The `--window-size 5` option solves a 5-round submodel (minimum 10 active
@@ -256,6 +264,9 @@ python -m milpcrypt active-sboxes `
 `--permutation` uses the destination convention by default:
 `permutation[i]` is the output position of input bit `i`. Use
 `--permutation-convention source` if your table is indexed by output bit.
+Bit 0 is the least significant bit of the state and S-box `j` covers bits
+`j*n .. j*n+n-1` (the PRESENT numbering, `P(i) = 16*i mod 63`); reported
+active S-box indices use the same numbering.
 
 Python API:
 

@@ -39,10 +39,18 @@ from .sbox import SBox
 # ---------------------------------------------------------------------------
 # Cipher description
 # ---------------------------------------------------------------------------
+# Bit numbering (the PRESENT convention, used everywhere in this module):
+# bit ``i`` of a state is the coefficient of ``2**i``, so bit 0 is the least
+# significant bit and state vectors are indexed LSB first (``state[i]`` is
+# bit ``i``).  S-box ``j`` covers bits ``j*n .. j*n + n - 1`` with bit ``j*n``
+# its least significant bit; S-box 0 is therefore the rightmost hex digit of
+# the printed state.
 def _bits_to_int(bits: Sequence[int]) -> int:
+    """Integer value of an LSB-first bit vector."""
     value = 0
-    for bit in bits:
-        value = (value << 1) | (1 if int(bit) else 0)
+    for index, bit in enumerate(bits):
+        if int(bit):
+            value |= 1 << index
     return value
 
 
@@ -105,6 +113,11 @@ class SPN:
 
     ``permutation[i]`` is the destination bit position of input bit ``i``.
     For a source-oriented table, use :meth:`from_source_permutation`.
+
+    Bits are numbered from the least significant end (bit 0 is the LSB of
+    the state) and S-box ``j`` covers bits ``j*n .. j*n + n - 1``, so S-box 0
+    is the least significant (rightmost) nibble.  This is the numbering used
+    in the PRESENT specification, where ``P(i) = 16*i mod 63``.
     """
 
     name: str
@@ -705,7 +718,9 @@ class SPNModel:
                     >= self.sbox_cuts.branch_number * active
                 )
 
-                sbox_bits = list(inputs) + list(outputs)
+                # State vectors are LSB first, while the hull inequalities
+                # order each S-box's bits MSB first.
+                sbox_bits = list(reversed(inputs)) + list(reversed(outputs))
                 for inequality in self.sbox_cuts.inequalities:
                     self.model.addConstr(
                         gp.quicksum(
