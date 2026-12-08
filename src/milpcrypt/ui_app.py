@@ -547,13 +547,226 @@ def _spn_signature(*parts) -> str:
     return hashlib.sha1(payload).hexdigest()
 
 
-def render_active_tab(sidebar_sbox) -> None:
-    st.subheader("SPN MILP model and minimum active S-boxes")
-    st.caption(
-        "PRESENT-10 is proven at 20 active S-boxes with a 5-round window "
-        "decomposition. The default settings below reproduce that result."
-    )
+def _gurobi_available() -> bool:
+    import importlib.util
 
+    return importlib.util.find_spec("gurobipy") is not None
+
+
+_MODE_CIPHER = "A cipher model built here"
+_MODE_LP = "My own LP file"
+
+_INEQUALITY_SOURCES = {
+    "hull_all": "Convex hull — cut every impossible path (Sun / Sasaki)",
+    "hull_other": (
+        "Thesis method — drop the zero-I/O and branch-number (DBN) "
+        "impossibles, reduce against the rest"
+    ),
+    "custom": "My own S-box inequalities (file or text)",
+}
+_INEQUALITY_HELP = {
+    "hull_all": (
+        "The cutting-off inequalities are the facets of the convex hull of "
+        "the possible paths, reduced so that **every** impossible path is "
+        "cut by at least one of them."
+    ),
+    "hull_other": (
+        "Impossible paths with a zero input or a zero output difference "
+        "(zero-I/O) and paths lighter than the differential branch number "
+        "(DBN) are already removed by the zero-I/O and DBN constraints of "
+        "the model, so they are dropped from the target set. The hull "
+        "facets are reduced against the remaining 'other' paths only, "
+        "which needs fewer inequalities."
+    ),
+    "custom": (
+        "One inequality per line over `x0..x{n-1}` (input difference bits) "
+        "and `y0..y{n-1}` (output difference bits), MSB first, e.g. "
+        "`-x0 + x1 + x2 - x3 - y3 >= -2`. Numeric rows (2n coefficients "
+        "then the constant of `a.x + c >= 0`), the hull CSV/JSON and the "
+        "file downloaded below are accepted too."
+    ),
+}
+
+
+def render_active_tab(sidebar_sbox) -> None:
+    st.subheader("Minimum active S-boxes — Gurobi MILP solver")
+    st.markdown(
+        "**This is the tab that runs Gurobi.** It builds the MILP model of "
+        "the cipher (state bits, S-box output bits, the bit permutation and "
+        "the S-box inequalities) and solves it to find the **minimum number "
+        "of active S-boxes** and a differential characteristic that attains "
+        "it. You can also bring your own S-box inequalities or solve your "
+        "own LP file."
+    )
+    gurobi_ready = _gurobi_available()
+    if not gurobi_ready:
+        st.error(
+            "Gurobi is not installed in this Python environment, so models "
+            "cannot be built or solved. Install it with "
+            '`python -m pip install -e ".[milp]"` and restart the UI.'
+        )
+
+    mode = st.radio(
+        "What do you want to solve?",
+        (_MODE_CIPHER, _MODE_LP),
+        horizontal=True,
+        key="spn_mode",
+    )
+    if mode == _MODE_LP:
+        _render_lp_mode(gurobi_ready)
+    else:
+        _render_cipher_mode(sidebar_sbox, gurobi_ready)
+
+
+def _render_lp_mode(gurobi_ready: bool) -> None:
+    st.markdown("#### Solve my own LP file")
+    st.caption(
+        "Upload a model in LP or MPS format; Gurobi solves it exactly as "
+        "written. Tip: build a model under 'A cipher model built here', "
+        "download its LP file, edit it and upload it again. If the variable "
+        "names `x_r_i`, `y_r_i` and `a_r_j` are kept, the solution is also "
+        "shown as a round-by-round characteristic."
+    )
+    uploaded = st.file_uploader(
+        "LP or MPS model file",
+        type=("lp", "mps", "rew", "rlp", "gz", "bz2"),
+        key="lp_file",
+    )
+    with st.expander("Solver options"):
+        time_limit = st.number_input(
+            "Time limit (seconds; 0 = unlimited)",
+            min_value=0,
+            max_value=86400,
+            value=60,
+            key="lp_time_limit",
+        )
+        mip_gap = st.number_input(
+            "MIP gap target",
+            min_value=0.0,
+            max_value=1.0,
+            value=0.0,
+            step=0.01,
+            key="lp_mip_gap",
+        )
+        threads = st.number_input(
+            "Threads (0 = Gurobi default)",
+            min_value=0,
+            max_value=64,
+            value=0,
+            key="lp_threads",
+        )
+
+    columns = st.columns(2)
+    solve_clicked = columns[0].button(
+        "Solve uploaded model with Gurobi",
+        key="lp_solve",
+        type="primary",
+        disabled=not gurobi_ready or uploaded is None,
+        use_container_width=True,
+    )
+    if columns[1].button(
+        "Clear results", key="lp_clear", use_container_width=True
+    ):
+        st.session_state.pop("lp_result", None)
+
+    signature = None
+    if uploaded is not None:
+        signature = _spn_signature(
+            uploaded.name, hashlib.sha1(uploaded.getvalue()).hexdigest()
+        )
+    if solve_clicked and uploaded is not None:
+        try:
+            from milpcrypt.lpsolve import solve_lp_bytes
+
+            with st.spinner("Gurobi is solving the uploaded model..."):
+                result = solve_lp_bytes(
+                    uploaded.getvalue(),
+                    uploaded.name,
+                    time_limit=int(time_limit) if time_limit > 0 else None,
+                    mip_gap=float(mip_gap),
+                    threads=int(threads) or None,
+                )
+        except Exception as exc:
+            st.error(str(exc))
+            st.session_state.pop("lp_result", None)
+        else:
+            st.session_state["lp_result"] = (signature, result)
+
+    stored = st.session_state.get("lp_result")
+    if stored is None:
+        st.info(
+            "Upload a model file and click **Solve uploaded model with "
+            "Gurobi**."
+        )
+        return
+    stored_signature, result = stored
+    if uploaded is not None and stored_signature != signature:
+        st.warning(
+            "A different file is selected now; the result below belongs to "
+            f"{result.source}. Click Solve to solve the new file."
+        )
+
+    st.subheader(f"Solution of {result.source}")
+    if not result.has_solution:
+        st.error(
+            f"Gurobi found no feasible solution (status: {result.status})."
+        )
+    elif result.is_optimal:
+        st.success(
+            f"Gurobi solved the model to optimality: objective "
+            f"**{result.objective:g}** ({result.sense})."
+        )
+    else:
+        st.warning(
+            f"The solve stopped with status {result.status}; the objective "
+            f"{result.objective:g} is the best value found, not a proven "
+            "optimum."
+        )
+    metrics = st.columns(4)
+    metrics[0].metric(
+        "Objective",
+        "—" if result.objective is None else f"{result.objective:g}",
+    )
+    metrics[1].metric("Status", result.status)
+    metrics[2].metric(
+        "Gap",
+        "—" if result.mip_gap is None else f"{100 * result.mip_gap:.2f}%",
+    )
+    metrics[3].metric("Solve time", f"{result.solve_time:.2f} s")
+    st.code(result.format_text(limit=0 if result.rounds else 40))
+    if result.has_solution:
+        with st.expander(
+            f"Nonzero variables ({len(result.nonzero_variables)} of "
+            f"{len(result.variables)})"
+        ):
+            st.dataframe(
+                pd.DataFrame(
+                    result.nonzero_variables, columns=["variable", "value"]
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+        downloads = st.columns(2)
+        with downloads[0]:
+            _download(
+                "Download solution JSON",
+                json.dumps(result.to_dict(), indent=2).encode("utf-8"),
+                "lp_solution.json",
+                "application/json",
+                "lp_solution_json",
+            )
+        with downloads[1]:
+            _download(
+                "Download all variable values (.sol)",
+                result.format_sol().encode("utf-8"),
+                "lp_solution.sol",
+                "text/plain",
+                "lp_solution_sol",
+            )
+
+
+def _render_cipher_mode(sidebar_sbox, gurobi_ready: bool) -> None:
+    st.markdown("#### 1. Cipher")
     source = st.radio(
         "SPN definition",
         ("PRESENT preset", "Custom bit-permutation SPN"),
@@ -622,13 +835,126 @@ def render_active_tab(sidebar_sbox) -> None:
             key="spn_convention",
         )
 
-    with st.expander("Solver and cut-set options"):
-        sbox_inequalities = st.selectbox(
-            "S-box cutting-off set",
-            ("milp", "greedy", "all"),
+    model_sbox = get_preset("present") if source == "PRESENT preset" else custom_sbox
+
+    # ------------------------------------------------------------------
+    st.markdown("#### 2. S-box inequalities")
+    inequality_source = st.radio(
+        "Where do the S-box cutting-off inequalities come from?",
+        tuple(_INEQUALITY_SOURCES),
+        format_func=_INEQUALITY_SOURCES.get,
+        key="spn_inequality_source",
+    )
+    st.caption(_INEQUALITY_HELP[inequality_source])
+
+    sbox_inequalities = "milp"
+    extension_k = 2
+    custom_inequality_text = ""
+    custom_inequality_name = "pasted text"
+    if inequality_source == "custom":
+        inequality_file = st.file_uploader(
+            "S-box inequality file",
+            type=("txt", "lp", "csv", "json"),
+            key="spn_inequality_file",
+        )
+        pasted = st.text_area(
+            "...or paste the inequalities here",
+            height=140,
+            key="spn_inequality_text",
+            placeholder="-x0 + x1 + x2 - x3 - y3 >= -2\nx3 + y0 + y1 + y2 - y3 >= 0",
+        )
+        if inequality_file is not None:
+            custom_inequality_text = inequality_file.getvalue().decode(
+                "utf-8-sig", errors="replace"
+            )
+            custom_inequality_name = f"file {inequality_file.name}"
+        else:
+            custom_inequality_text = pasted
+    else:
+        sbox_inequalities = st.radio(
+            "How to reduce the inequalities?",
+            ("milp", "greedy", "extended", "all"),
             index=0,
             key="spn_inequalities",
+            format_func={
+                "milp": "MILP — smallest subset of the hull facets (Sasaki et al., set cover solved by Gurobi)",
+                "greedy": "Greedy — Sun et al.'s greedy selection of hull facets",
+                "extended": "Extended reduction — Boura & Coggia: extend the hull with sums of facets, then MILP set cover (fewest inequalities)",
+                "all": "No reduction — every cutting hull facet",
+            }.get,
         )
+        if sbox_inequalities == "extended":
+            extension_k = st.radio(
+                "Extension size k (sum up to k facets that are tight at a "
+                "common possible path)",
+                (2, 3),
+                horizontal=True,
+                key="spn_extension_k",
+                help=(
+                    "k = 2 already gives the counts reported in the thesis "
+                    "and takes about a second. k = 3 takes several seconds "
+                    "and rarely helps."
+                ),
+            )
+    st.caption(
+        "Whatever you choose here, the model also contains, for every "
+        "S-box, the **zero-I/O constraints** (2) and the "
+        "**branch-number (DBN) constraint** (1). The inequalities chosen "
+        "here are added on top of them."
+    )
+
+    def cut_set_for(sbox):
+        from milpcrypt.spn import build_sbox_cut_set, custom_sbox_cut_set
+
+        if sbox is None:
+            raise ValueError("Choose a valid S-box first.")
+        if inequality_source == "custom":
+            if not custom_inequality_text.strip():
+                raise ValueError(
+                    "Upload or paste your S-box inequalities first."
+                )
+            return custom_sbox_cut_set(
+                sbox, custom_inequality_text, source=custom_inequality_name
+            )
+        return build_sbox_cut_set(
+            sbox,
+            selection=sbox_inequalities,
+            targets="other" if inequality_source == "hull_other" else "all",
+            extension_k=int(extension_k),
+        )
+
+    cuts_signature = _spn_signature(
+        model_sbox.to_hex if model_sbox is not None else None,
+        inequality_source,
+        sbox_inequalities,
+        int(extension_k),
+        custom_inequality_text,
+    )
+    if st.button(
+        "Compute / reduce the S-box inequalities",
+        key="spn_cuts_button",
+        disabled=not gurobi_ready,
+        help=(
+            "Shows the inequality set that the model will use, with the "
+            "impossible-path counts, without building the whole model."
+        ),
+    ):
+        try:
+            with st.spinner("Computing the S-box inequalities..."):
+                cut_set = cut_set_for(model_sbox)
+        except Exception as exc:
+            st.error(str(exc))
+            st.session_state.pop("spn_cuts", None)
+        else:
+            st.session_state["spn_cuts"] = (cuts_signature, cut_set)
+
+    stored_cuts = st.session_state.get("spn_cuts")
+    if stored_cuts is not None and stored_cuts[0] == cuts_signature:
+        _show_cut_set(stored_cuts[1], key="spn_cuts_preview")
+
+    # ------------------------------------------------------------------
+    st.markdown("#### 3. Build and solve")
+    with st.expander("Solver options"):
         max_window = max(0, int(rounds) - 1)
         default_window = min(5, max_window)
         window_size = st.number_input(
@@ -642,10 +968,15 @@ def render_active_tab(sidebar_sbox) -> None:
                 "For PRESENT-10 use 5. K must be smaller than the round count."
             ),
         )
-        if int(window_size) >= int(rounds):
+        # A window as long as the cipher adds nothing; skip it instead of
+        # failing when the round count is lowered below the window size.
+        effective_window = (
+            int(window_size) if int(window_size) < int(rounds) else 0
+        )
+        if int(window_size) and not effective_window:
             st.warning(
-                "Window size must be smaller than the number of rounds; "
-                "use 0 to disable windows."
+                "Window size must be smaller than the number of rounds, so "
+                "no window bound is used for this model."
             )
         time_limit = st.number_input(
             "Main solve time limit (seconds; 0 = unlimited)",
@@ -684,8 +1015,8 @@ def render_active_tab(sidebar_sbox) -> None:
         permutation_text,
         permutation_file.getvalue() if permutation_file is not None else None,
         convention,
-        sbox_inequalities,
-        int(window_size),
+        cuts_signature,
+        effective_window,
         int(window_time_limit),
     )
 
@@ -711,28 +1042,44 @@ def render_active_tab(sidebar_sbox) -> None:
     def build_model():
         from milpcrypt.spn import SPNModel
 
+        spn = build_spn()
         return SPNModel(
-            build_spn(),
-            sbox_inequalities=sbox_inequalities,
-            window_size=int(window_size) or None,
+            spn,
+            sbox_inequalities=cut_set_for(spn.sbox),
+            window_size=effective_window or None,
             window_time_limit=(
                 int(window_time_limit) if window_time_limit > 0 else None
             ),
         )
 
     columns = st.columns(3)
-    build_clicked = columns[0].button(
-        "Build model / LP", key="spn_build", use_container_width=True
+    solve_clicked = columns[0].button(
+        "Solve with Gurobi",
+        key="spn_solve",
+        type="primary",
+        disabled=not gurobi_ready,
+        use_container_width=True,
+        help=(
+            "Build the MILP model if needed, then let Gurobi minimise the "
+            "number of active S-boxes."
+        ),
     )
-    solve_clicked = columns[1].button(
-        "Solve minimum", key="spn_solve", use_container_width=True
+    build_clicked = columns[1].button(
+        "Build model only (LP file)",
+        key="spn_build",
+        disabled=not gurobi_ready,
+        use_container_width=True,
+        help=(
+            "Build the MILP model without solving it, to inspect its size "
+            "or download the Gurobi LP file."
+        ),
     )
     clear_clicked = columns[2].button(
         "Clear results", key="spn_clear", use_container_width=True
     )
 
     if clear_clicked:
-        for key in ("spn_model", "spn_solution", "spn_signature"):
+        for key in ("spn_model", "spn_solution", "spn_signature", "spn_cuts"):
             st.session_state.pop(key, None)
 
     if build_clicked or solve_clicked:
@@ -741,7 +1088,9 @@ def render_active_tab(sidebar_sbox) -> None:
             or "spn_model" not in st.session_state
         ):
             try:
-                with st.spinner("Building SPN model and S-box cuts..."):
+                with st.spinner(
+                    "Building the MILP model (S-box cuts, window bound)..."
+                ):
                     model = build_model()
             except Exception as exc:
                 st.error(str(exc))
@@ -758,7 +1107,7 @@ def render_active_tab(sidebar_sbox) -> None:
             if model is not None:
                 try:
                     with st.spinner(
-                        "Solving MILP. This can take a while..."
+                        "Gurobi is solving the MILP. This can take a while..."
                     ):
                         solution = model.solve(
                             time_limit=(
@@ -775,17 +1124,25 @@ def render_active_tab(sidebar_sbox) -> None:
 
     model = st.session_state.get("spn_model")
     if model is None:
-        st.info("Choose the settings and click Build model or Solve minimum.")
+        st.info(
+            "Nothing has been solved yet. Choose the settings above and "
+            "click **Solve with Gurobi**."
+        )
         return
     if st.session_state.get("spn_signature") != signature:
         st.warning(
             "Settings changed after this model was built. "
-            "Click Build model or Solve minimum to rebuild."
+            "Click Solve with Gurobi (or Build model only) to rebuild."
         )
         return
 
     st.subheader("Model")
     st.code(model.summary().format_text())
+    with st.expander(
+        f"S-box inequalities used by this model "
+        f"({model.sbox_cuts.num_selected})"
+    ):
+        _show_cut_set(model.sbox_cuts, key="spn_cuts_model")
     lp_name = "spn_model.lp"
     with tempfile.TemporaryDirectory() as directory:
         lp_path = Path(directory) / lp_name
@@ -801,10 +1158,44 @@ def render_active_tab(sidebar_sbox) -> None:
 
     solution = st.session_state.get("spn_solution")
     if solution is None:
-        st.info("Click Solve minimum to compute the active-S-box characteristic.")
+        st.info(
+            "The model is built but not solved. Click **Solve with Gurobi** "
+            "to compute the minimum and its characteristic."
+        )
         return
 
     st.subheader("Solution")
+    from milpcrypt.spn import impossible_paths_in
+
+    invalid = impossible_paths_in(solution, model.spn.sbox)
+    if invalid:
+        width = max(1, (solution.bits + 3) // 4)
+        shown = ", ".join(
+            f"R{round_number} S{sbox_index}: "
+            f"{delta_in:0{width}X}->{delta_out:0{width}X}"
+            for round_number, sbox_index, delta_in, delta_out in invalid[:8]
+        )
+        st.error(
+            f"The S-box inequalities do not cut every impossible path, and "
+            f"this characteristic uses {len(invalid)} impossible S-box "
+            f"transition(s) ({shown}{' ...' if len(invalid) > 8 else ''}). "
+            f"**{solution.num_active_sboxes}** is only a lower bound; add "
+            "inequalities that cut these paths."
+        )
+    elif solution.is_optimal:
+        st.success(
+            f"Gurobi proved the minimum: {solution.rounds}-round "
+            f"{solution.spn_name} has at least "
+            f"**{solution.num_active_sboxes} active S-boxes**. The "
+            "characteristic below attains it."
+        )
+        if model.sbox_cuts.uncovered:
+            st.info(
+                f"The S-box inequalities leave "
+                f"{len(model.sbox_cuts.uncovered)} impossible paths uncut, "
+                "but this characteristic uses only possible S-box "
+                "transitions, so the minimum is still exact."
+            )
     columns = st.columns(4)
     columns[0].metric("Active S-boxes", solution.num_active_sboxes)
     columns[1].metric("Status", solution.status)
@@ -820,8 +1211,9 @@ def render_active_tab(sidebar_sbox) -> None:
         )
     st.code(solution.format_text())
     st.caption(
-        "Open the **3D editor** tab to enter an input difference and inspect "
-        "the propagated characteristic as an interactive 3D model."
+        "To step through this characteristic in 3D, open the **3D editor** "
+        "tab and choose **Structure: Solved model**; its input difference "
+        "is filled in from this solution."
     )
     solution_json = json.dumps(
         solution.to_dict(), indent=2
@@ -833,6 +1225,47 @@ def render_active_tab(sidebar_sbox) -> None:
         "application/json",
         "spn_solution_json",
     )
+
+
+def _show_cut_set(cut_set, *, key: str) -> None:
+    """Statistics, inequality list and downloads for an S-box cut set."""
+    if cut_set.uncovered:
+        st.warning(
+            f"{len(cut_set.uncovered)} impossible S-box paths are cut "
+            "neither by these inequalities nor by the zero-I/O / "
+            "branch-number constraints. The model is then a relaxation: "
+            "its result is a lower bound."
+        )
+    st.code(cut_set.format_stats())
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "inequality": cut_set.expressions(),
+                "impossible paths cut": [
+                    item.num_eliminated for item in cut_set.inequalities
+                ],
+            },
+            index=range(1, cut_set.num_selected + 1),
+        ),
+        use_container_width=True,
+    )
+    downloads = st.columns(2)
+    with downloads[0]:
+        _download(
+            "Download S-box inequalities (TXT, reusable as input)",
+            cut_set.format_text().encode("utf-8"),
+            "sbox_inequalities.txt",
+            "text/plain",
+            f"{key}_txt",
+        )
+    with downloads[1]:
+        _download(
+            "Download S-box inequalities (JSON)",
+            json.dumps(cut_set.to_dict(), indent=2).encode("utf-8"),
+            "sbox_inequalities.json",
+            "application/json",
+            f"{key}_json",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -945,11 +1378,14 @@ def render_help_tab() -> None:
         the set to hull, and compute exact integer facets. Download the text,
         CSV, or JSON.
 
-        **3. Active S-boxes.** Use the PRESENT preset or provide a custom
-        S-box and destination bit permutation. For PRESENT-10, keep
-        `window size = 5` to prove the 20-box bound in seconds. Build the
-        model to download its Gurobi LP file, or solve to get the
-        characteristic.
+        **3. Active S-boxes (Gurobi).** This is the tab that runs the
+        Gurobi MILP solver. Use the PRESENT preset or provide a custom
+        S-box and destination bit permutation, then click **Solve with
+        Gurobi** to get the minimum number of active S-boxes and a
+        characteristic attaining it. For PRESENT-10, keep
+        `window size = 5` to prove the 20-box bound in seconds. **Build
+        model only** builds the model without solving, to download its
+        Gurobi LP file.
 
         **4. 3D editor.** Enter only the round-1 S-box input difference.
         Every active S-box then gets a combobox listing its possible DDT
@@ -1001,7 +1437,7 @@ def main() -> None:
             "S-box",
             "Differentials",
             "Convex hull",
-            "Active S-boxes",
+            "Active S-boxes (Gurobi)",
             "3D editor",
             "Thesis checks",
             "Tests",

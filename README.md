@@ -60,7 +60,9 @@ For the graphical UI, double-click `start_ui.bat` or run
 | `differentials ... --json PATH` | export all matching paths as JSON |
 | `report SPEC --output PATH` | write a bit-vector `Possibles:` / `Impossibles:` report (`--skip-zero-path` omits `(0,0)`) |
 | `hull INPUT` | compute exact integer facets of the convex hull of a differential CSV/TXT file |
-| `active-sboxes` | build/solve an SPN MILP for minimum active S-boxes; export LP and characteristic |
+| `active-sboxes` | build/solve an SPN MILP for minimum active S-boxes; export LP and characteristic (`--sbox-inequalities {milp,greedy,extended,all}` for the reduction, `--sbox-targets other` for the thesis filter, `--sbox-inequality-file` for your own inequalities) |
+| `sbox-cuts SPEC` | compute and reduce the S-box cutting-off inequalities (`--selection milp`, `greedy` or `extended`; thesis filter by default), or check a file of your own inequalities |
+| `solve-lp MODEL` | solve your own LP/MPS model file with Gurobi |
 | `ui` | launch the local graphical user interface |
 | `thesis-check` | compare computed values with the thesis tables/text (`--strict` exits 1 on failure) |
 
@@ -82,7 +84,7 @@ The local Streamlit app opens in your browser and provides tabs for:
 - **S-box** — DDT, summary, and downloadable reports
 - **Differentials** — browse possible/impossible paths and export CSV/JSON
 - **Convex hull** — upload the previous TXT/CSV and compute facets
-- **Active S-boxes** — build the SPN LP model or solve it and inspect the characteristic
+- **Active S-boxes (Gurobi)** — the tab that runs the Gurobi MILP solver: **Solve with Gurobi** finds the minimum number of active S-boxes and a characteristic attaining it; **Build model only** exports the LP model. The S-box inequalities can come from the convex hull (all impossible paths), from the thesis method (zero-I/O and branch-number impossibles dropped before reducing), or from your own file, and are reduced by MILP set cover, greedy selection, or Boura–Coggia's extended reduction; **My own LP file** solves an uploaded LP/MPS model
 - **3D editor** — input-difference-driven characteristic with a DDT output-difference combobox per active S-box and total probability
 - **Thesis checks** — run the automated count/DDT comparison
 - **Tests** — run `pytest` and see the output
@@ -250,6 +252,79 @@ resulting counts match the thesis's Sasaki reduction:
 `all` uses all cutting facets. The greedy counts here can differ from the
 thesis because of tie-breaking; the `milp` counts reproduce Table 2.4.
 
+### Reduction methods: MILP, greedy, extended
+
+`--sbox-inequalities` (and `sbox-cuts --selection`) chooses how the
+cutting-off inequalities are reduced:
+
+- `milp` — Sasaki et al.: the smallest subset of the hull facets that cuts
+  every target path (set cover solved by Gurobi);
+- `greedy` — Sun et al.: repeatedly take the facet that cuts most of the
+  remaining paths;
+- `extended` — Boura and Coggia's extended reduction: the hull facets are
+  first extended with sums of up to `k` facets that are tight at a common
+  possible path (`--sbox-extension-k`, 2 or 3), then reduced by the same set
+  cover. The sums are still valid inequalities and cut larger groups of
+  impossible paths, so fewer are needed.
+
+| S-box | Hull facets | Cutting facets | `greedy` | `milp` (Sasaki) | `extended` k=2 (Boura–Coggia) | `extended` k=3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PRESENT | 327 | 311 | 24 | 21 | **17** | 17 |
+| PRINCE | 300 | 284 | 27 | 22 | **19** | 18 |
+| PRINCE inverse | 300 | 284 | 27 | 22 | **19** | 18 |
+| KLEIN | 311 | 295 | 23 | 21 | **19** | 19 |
+
+The `extended` k=2 column reproduces the thesis's Table 2.5
+(17 / 19 / 19 / 19).
+
+### Thesis reduction: drop the zero-I/O and branch-number impossibles
+
+The model always contains, for every S-box, Sun et al.'s two zero-I/O
+constraints and the differential-branch-number (DBN) constraint. They
+already remove the impossible paths with a zero input or output difference
+and the paths lighter than the branch number, so the thesis reduces the
+hull facets against the remaining "other" paths only:
+
+```powershell
+python -m milpcrypt sbox-cuts present -o results\present_cuts.txt
+python -m milpcrypt sbox-cuts present --selection extended
+python -m milpcrypt active-sboxes --preset present --rounds 10 `
+  --window-size 5 --sbox-targets other --sbox-inequalities extended
+```
+
+| S-box | Impossible | zero-I/O | weight < B | other (targets) | Cutting facets | `greedy` | `milp` | `extended` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PRESENT | 159 | 30 | 16 | 113 | 297 | 24 | 18 | **15** |
+| PRINCE | 150 | 30 | 0 | 120 | 276 | 26 | 22 | **18** |
+| PRINCE inverse | 150 | 30 | 0 | 120 | 276 | 24 | 22 | **18** |
+| KLEIN | 150 | 30 | 0 | 120 | 287 | 21 | 20 | **18** |
+
+With the `milp` reduction PRESENT drops from 21 to 18 inequalities per S-box
+and KLEIN from 21 to 20. Combined with the extended reduction
+(`--sbox-inequalities extended --sbox-targets other`) the counts are
+**15 / 18 / 18 / 18**, the numbers reported in the thesis. The 10-round
+PRESENT model shrinks from 6098 constraints to 5618 (`milp`) and 5138
+(`extended`) and still proves 20 active S-boxes. Every variant is exact: all
+159 (150) impossible paths remain excluded.
+
+### Your own S-box inequalities and LP files
+
+```powershell
+# check a file of inequalities against an S-box
+python -m milpcrypt sbox-cuts present --file my_cuts.txt
+# build and solve the SPN model with them
+python -m milpcrypt active-sboxes --preset present --rounds 10 `
+  --sbox-inequality-file my_cuts.txt
+# solve a complete model of your own
+python -m milpcrypt solve-lp my_model.lp
+```
+
+An inequality file has one inequality per line over `x0..x3` (input
+difference bits) and `y0..y3` (output difference bits), MSB first, e.g.
+`-x0 + x1 + x2 - x3 - y3 >= -2`. An inequality that removes a possible path
+is rejected; impossible paths that stay uncut are reported, and a solution
+that uses one is flagged as a lower bound only.
+
 ### Custom SPN
 
 ```powershell
@@ -335,7 +410,9 @@ milpcrypt/
 │   ├── presets.py    # PRESENT, PRINCE, PRINCE inverse, KLEIN S-boxes
 │   ├── report.py     # terminal tables, CSV/JSON/text export
 │   ├── hull.py       # exact integer convex-hull facets from CSV/TXT files
-│   ├── spn.py        # SPN MILP model, LP export, active-S-box solve
+│   ├── spn.py        # SPN MILP model, S-box cut sets, LP export, active-S-box solve
+│   ├── inequalities.py  # reading/writing S-box inequality files
+│   ├── lpsolve.py    # solve a user-supplied LP/MPS model with Gurobi
 │   ├── characteristic.py  # exact S-box/characteristic probability
 │   ├── three_d.py    # cube-based Plotly 3D wiring diagram
 │   ├── ui_3d_editor.py  # manual DDT output-selection 3D editor
@@ -364,9 +441,9 @@ milpcrypt/
 - [x] PRESENT active-S-box bounds (5-round = 10, 10-round = 20, proven)
 - [x] Local graphical UI with one-click launcher
 - [x] Input-difference-driven 3D characteristic editor with per-S-box DDT output selection and total probability
-- [ ] Boura et al. extension (candidate inequalities from k-sums)
-- [ ] Thesis-filtered reduction: reproduce 15 / 18 / 18 inequality counts on
-      the **correct** DDTs, and verify every remaining impossible path is cut
+- [x] Thesis-filtered reduction on the hull facets (zero-I/O and branch-number impossibles dropped): 18 / 22 / 22 / 20 inequalities, verified exact
+- [x] User-supplied S-box inequalities and user-supplied LP/MPS models
+- [x] Boura–Coggia extended reduction (candidate inequalities from k-sums): 17 / 19 / 19 / 19, and 15 / 18 / 18 / 18 with the thesis filter — the thesis's counts, on the **correct** DDTs
 - [ ] PRINCE / KLEIN non-bit-permutation linear layers
 - [ ] Linear (LAT-based) counterpart
 

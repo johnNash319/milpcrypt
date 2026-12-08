@@ -229,7 +229,7 @@ def render_3d_editor_tab(sidebar_sbox=None) -> None:
         if sbox is None:
             st.error(
                 "This solved structure is missing its S-box. Solve it again "
-                "in the Active S-boxes tab."
+                "in the Active S-boxes (Gurobi) tab."
             )
             return
         structure = _Structure(
